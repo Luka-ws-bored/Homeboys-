@@ -1,11 +1,30 @@
-<div align="center">
+# Homeboys* — Storefront (Stage 1)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Curated Nigerian thrift and secondhand fashion storefront (`Homeboys*`, signature `by Native Studios`). Stage 1 implements the static client-side storefront shell with sample archive data.
 
-  <h1>Built with AI Studio</h2>
+## Running Locally
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+```bash
+npm install
+npm run dev
+```
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Building for Production
 
-</div>
+```bash
+npm run build
+```
+
+The static bundle is generated in `dist/`. `public/_redirects` configures SPA routing (`/* /index.html 200`) for Cloudflare Pages.
+
+## Data Layer & Future Supabase Swap
+
+- Types live in `src/types.ts` (all prices stored as integer kobo; formatted via `formatNaira()` in `src/lib/money.ts`).
+- Components only import `repository` from `src/data/repository.ts`.
+- Stage 1 uses `src/data/mockRepository.ts` with clearly marked `SAMPLE` items and looks.
+- To connect Supabase later, implement the `StoreRepository` interface in a new module and update the single export in `src/data/repository.ts`.
+
+## Design Tokens & Placeholders
+
+- Colours and fonts (`--font-logo`, `--font-signature`, `--font-display`, `--font-mono`) are centralized in `src/index.css` under `@theme`.
+- Stage 1 copy/config placeholders are grouped in `src/lib/constants.ts`.

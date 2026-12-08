@@ -1,0 +1,8 @@
+{
+  "name": "Remix Homeboys*",
+  "description": "Curated Nigerian thrift and secondhand fashion store by Native Studios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

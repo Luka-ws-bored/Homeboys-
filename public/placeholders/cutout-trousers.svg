@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 320" fill="none">
+  <!-- SAMPLE cutout: wide pleated trousers -->
+  <path d="M62 34H178L198 286H134L120 128L106 286H42L62 34Z" fill="#2E2E2C" stroke="#111111" stroke-width="2.5" stroke-linejoin="round"/>
+  <line x1="62" y1="54" x2="178" y2="54" stroke="#111111" stroke-width="1.8"/>
+  <line x1="92" y1="54" x2="84" y2="122" stroke="#111111" stroke-width="1.5"/>
+  <line x1="148" y1="54" x2="156" y2="122" stroke="#111111" stroke-width="1.5"/>
+  <line x1="120" y1="54" x2="120" y2="128" stroke="#111111" stroke-width="1.8"/>
+  <rect x="114" y="38" width="12" height="10" fill="#D4C7B0" stroke="#111111" stroke-width="1.2"/>
+</svg>

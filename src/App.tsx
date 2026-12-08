@@ -1,0 +1,49 @@
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { Layout } from './components/Layout';
+import { BagProvider } from './context/BagContext';
+import { CheckoutPage } from './pages/CheckoutPage';
+import { CollectionPage } from './pages/CollectionPage';
+import { HomePage } from './pages/HomePage';
+import { NotFoundPage } from './pages/NotFoundPage';
+import { PolicyPage } from './pages/PolicyPage';
+import { ProductPage } from './pages/ProductPage';
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <BagProvider>
+        <Layout>
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/collection" element={<CollectionPage />} />
+            <Route path="/collection/:category" element={<CollectionPage />} />
+            <Route path="/product/:slug" element={<ProductPage />} />
+            <Route path="/checkout" element={<CheckoutPage />} />
+            <Route path="/support" element={<PolicyPage title="Support" />} />
+            <Route
+              path="/accessibility"
+              element={<PolicyPage title="Accessibility Statement" />}
+            />
+            <Route
+              path="/privacy-policy"
+              element={<PolicyPage title="Privacy Policy" />}
+            />
+            <Route
+              path="/terms"
+              element={<PolicyPage title="Terms & Conditions" />}
+            />
+            <Route
+              path="/shipping-policy"
+              element={<PolicyPage title="Shipping Policy" />}
+            />
+            <Route
+              path="/refund-policy"
+              element={<PolicyPage title="Refund Policy" />}
+            />
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </Layout>
+      </BagProvider>
+    </BrowserRouter>
+  );
+}

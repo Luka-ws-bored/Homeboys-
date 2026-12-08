@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 320" fill="none">
+  <!-- SAMPLE cutout: boxy workwear jacket -->
+  <path d="M96 42L62 56L26 146L58 158L74 106V276H206V106L222 158L254 146L218 56L184 42C176 58 160 66 140 66C120 66 104 58 96 42Z" fill="#2A3E59" stroke="#111111" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M96 42C106 60 122 68 140 68C158 68 174 60 184 42L166 34C158 46 150 50 140 50C130 50 122 46 114 34L96 42Z" fill="#223248" stroke="#111111" stroke-width="2" stroke-linejoin="round"/>
+  <line x1="140" y1="68" x2="140" y2="276" stroke="#111111" stroke-width="2"/>
+  <rect x="86" y="102" width="38" height="44" fill="#24354C" stroke="#111111" stroke-width="1.8"/>
+  <rect x="86" y="182" width="42" height="52" fill="#24354C" stroke="#111111" stroke-width="1.8"/>
+  <rect x="152" y="182" width="42" height="52" fill="#24354C" stroke="#111111" stroke-width="1.8"/>
+  <circle cx="148" cy="96" r="3" fill="#D4C7B0"/>
+  <circle cx="148" cy="144" r="3" fill="#D4C7B0"/>
+  <circle cx="148" cy="192" r="3" fill="#D4C7B0"/>
+  <circle cx="148" cy="240" r="3" fill="#D4C7B0"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800" fill="none">
+  <!-- SAMPLE studio flat-lay placeholder -->
+  <rect width="600" height="800" fill="#F5F7FA"/>
+  <path d="M196 310C196 206 240 144 300 144C360 144 404 206 404 310" stroke="#111111" stroke-width="10" stroke-linecap="round"/>
+  <rect x="136" y="302" width="328" height="270" fill="#261D18" stroke="#111111" stroke-width="3"/>
+  <line x1="136" y1="392" x2="464" y2="392" stroke="#45352D" stroke-width="2.5"/>
+  <line x1="136" y1="482" x2="464" y2="482" stroke="#45352D" stroke-width="2.5"/>
+  <line x1="245" y1="302" x2="245" y2="572" stroke="#45352D" stroke-width="2.5"/>
+  <line x1="355" y1="302" x2="355" y2="572" stroke="#45352D" stroke-width="2.5"/>
+</svg>

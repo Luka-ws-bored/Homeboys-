@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800" fill="none">
+  <!-- SAMPLE studio flat-lay placeholder: heavyweight ecru studio tee -->
+  <rect width="600" height="800" fill="#F5F7FA"/>
+  <path d="M228 168L136 204L78 332L146 364L178 296V624H422V296L454 364L522 332L464 204L372 168C354 198 330 214 300 214C270 214 246 198 228 168Z" fill="#ECE7DC" stroke="#111111" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M228 168C246 202 270 218 300 218C330 218 354 202 372 168" stroke="#111111" stroke-width="3"/>
+  <line x1="178" y1="598" x2="422" y2="598" stroke="#C8C0B0" stroke-width="2" stroke-dasharray="6 5"/>
+</svg>

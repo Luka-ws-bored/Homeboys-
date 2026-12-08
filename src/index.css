@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+@theme {
+  /* Blue-tinted neutral palette */
+  --color-ink: #12161C;
+  --color-muted: #5B6573;
+  --color-line: #D9DEE5;
+  --color-surface: #FFFFFF;
+  --color-surface-alt: #F5F7FA;
+  --color-footer-bg: #0B0E12;
+  --color-footer-text: #E6EAF0;
+  --color-footer-muted: #9AA4B2;
+
+  /* Compatibility aliases mapped to the exact tokens */
+  --color-canvas: #FFFFFF;
+  --color-cream: #F5F7FA;
+  --color-hairline: #D9DEE5;
+  --color-hairline-dark: #252C36;
+  --color-muted-on-dark: #9AA4B2;
+
+  /* Font families */
+  --font-logo: "Syne", sans-serif;
+  --font-signature: "Shadows Into Light", cursive;
+  --font-display: "Plus Jakarta Sans", sans-serif;
+  --font-mono: "Space Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-leave: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-mono);
+    font-size: 16px;
+    line-height: 1.5;
+    color: var(--color-ink);
+    background-color: var(--color-surface);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4 {
+    line-height: 1.1;
+  }
+
+  button:not(:disabled),
+  a.btn-press,
+  .card-press {
+    transition: transform 100ms var(--ease-enter);
+  }
+
+  button:not(:disabled):active,
+  a.btn-press:active,
+  .card-press:active {
+    transform: scale(0.97);
+  }
+
+  /* With prefers-reduced-motion, keep only opacity changes */
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-property: opacity !important;
+      transition-duration: 120ms !important;
+      transform: none !important;
+    }
+  }
+}
+
+/* Tier 1 image load fade-in (180ms ease-out) */
+.fade-image {
+  opacity: 0;
+  transition: opacity 180ms var(--ease-enter);
+}
+
+.fade-image[data-loaded="true"] {
+  opacity: 1;
+}
+
+/* Layered shadow used strictly on bag drawer and pin popups */
+.shadow-layered {
+  box-shadow:
+    0 1px 2px rgba(18, 22, 28, 0.06),
+    0 4px 8px rgba(18, 22, 28, 0.06),
+    0 12px 24px rgba(18, 22, 28, 0.08);
+}
+
+/* Cart count bump: 1 -> 1.15 -> 1 over 250ms */
+@keyframes cart-bump {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-cart-bump {
+  animation: cart-bump 250ms var(--ease-enter);
+}
+
+/* Always show hero item caption clearly across touch and pointer devices */
+.hero-caption {
+  opacity: 1;
+}

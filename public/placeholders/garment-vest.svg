@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800" fill="none">
+  <!-- SAMPLE studio flat-lay placeholder -->
+  <rect width="600" height="800" fill="#F5F7FA"/>
+  <path d="M220 156C230 184 260 202 300 202C340 202 370 184 380 156L418 176L406 290C398 336 406 382 418 424V632H182V424C194 382 202 336 194 290L182 176L220 156Z" fill="#ECE5D6" stroke="#111111" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M220 156L300 286L380 156" stroke="#111111" stroke-width="2.5" stroke-linejoin="round"/>
+  <line x1="216" y1="312" x2="384" y2="312" stroke="#C9BFA9" stroke-width="2" stroke-dasharray="6 6"/>
+  <line x1="202" y1="382" x2="398" y2="382" stroke="#C9BFA9" stroke-width="2" stroke-dasharray="6 6"/>
+  <line x1="184" y1="600" x2="416" y2="600" stroke="#111111" stroke-width="2"/>
+</svg>

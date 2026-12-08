@@ -1,0 +1,504 @@
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type TouchEvent,
+} from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { FadeImage } from '../components/FadeImage';
+import { ProductCard } from '../components/ProductCard';
+import { useBag } from '../context/BagContext';
+import { repository } from '../data/repository';
+import { CONDITION_LABELS } from '../lib/constants';
+import { formatNaira } from '../lib/money';
+import { buildSingleItemWhatsAppUrl } from '../lib/whatsapp';
+import type { Product } from '../types';
+
+export function ProductPage() {
+  const { slug } = useParams<{ slug: string }>();
+  const { addItem, removeItem, hasItem, openBag } = useBag();
+
+  const [product, setProduct] = useState<Product | null>(null);
+  const [related, setRelated] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [activeImage, setActiveImage] = useState(0);
+  const [openAccordion, setOpenAccordion] = useState<number | null>(1);
+  const [showStickyBar, setShowStickyBar] = useState(false);
+
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const mainActionRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setActiveImage(0);
+    setOpenAccordion(1);
+    setShowStickyBar(false);
+
+    if (!slug) {
+      setLoading(false);
+      return;
+    }
+
+    repository
+      .getProductBySlug(slug)
+      .then(async (found) => {
+        if (!active) return;
+        setProduct(found);
+        if (found) {
+          const rel = await repository.getRelatedProducts(found.id, 4);
+          if (active) setRelated(rel);
+        } else {
+          setRelated([]);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [slug]);
+
+  useEffect(() => {
+    const target = mainActionRef.current;
+    if (!target || loading || !product) {
+      setShowStickyBar(false);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setShowStickyBar(!entry.isIntersecting);
+      },
+      { threshold: 0 },
+    );
+
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [loading, product]);
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          <div className="aspect-[4/5] w-full bg-surface-alt lg:col-span-7" />
+          <div className="space-y-4 lg:col-span-5">
+            <div className="h-8 w-3/4 bg-surface-alt" />
+            <div className="h-6 w-1/3 bg-surface-alt" />
+            <div className="h-24 w-full bg-surface-alt" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!product) {
+    return (
+      <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <h1 className="font-[family-name:var(--font-display)] text-2xl font-medium leading-[1.1] text-ink">
+          Piece not found
+        </h1>
+        <p className="mt-3 text-sm leading-[1.5] text-muted text-left">
+          This garment may have been moved from the archive.
+        </p>
+        <Link
+          to="/collection"
+          className="btn-press mt-6 inline-flex min-h-12 items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface"
+        >
+          Back to collection
+        </Link>
+      </div>
+    );
+  }
+
+  const images = product.images;
+  const totalImages = images.length;
+  const inBag = hasItem(product.id);
+  const isSold = product.status === 'sold';
+  const isReserved = product.status === 'reserved';
+  const isUnavailable = isSold || isReserved;
+
+  const prevImage = () =>
+    setActiveImage((prev) => (prev === 0 ? totalImages - 1 : prev - 1));
+  const nextImage = () =>
+    setActiveImage((prev) => (prev === totalImages - 1 ? 0 : prev + 1));
+
+  const handleTouchStart = (e: TouchEvent) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTouchEnd = (e: TouchEvent) => {
+    if (!touchStartRef.current || totalImages < 2) return;
+    const touch = e.changedTouches[0];
+    if (!touch) {
+      touchStartRef.current = null;
+      return;
+    }
+    const deltaX = touch.clientX - touchStartRef.current.x;
+    const deltaY = touch.clientY - touchStartRef.current.y;
+    touchStartRef.current = null;
+    if (Math.abs(deltaX) > 40 && Math.abs(deltaX) > Math.abs(deltaY)) {
+      if (deltaX > 0) prevImage();
+      else nextImage();
+    }
+  };
+
+  const handleCarouselKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (totalImages < 2) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      prevImage();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      nextImage();
+    }
+  };
+
+  const toggleAccordion = (idx: number) => {
+    setOpenAccordion((prev) => (prev === idx ? null : idx));
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 pt-6 pb-20 sm:px-6 md:pb-10 lg:px-8 lg:py-10">
+      {/* Main split layout */}
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
+        {/* Image carousel — fixed 4:5 aspect ratio, square corners, zero blur */}
+        <div className="lg:col-span-7">
+          <div
+            key={product.id}
+            tabIndex={0}
+            onKeyDown={handleCarouselKeyDown}
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+            aria-roledescription="carousel"
+            aria-label={`${product.name} gallery`}
+            className="relative touch-pan-y overflow-hidden bg-surface-alt focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
+          >
+            <div
+              style={{
+                transform: `translateX(-${activeImage * 100}%)`,
+                transitionProperty: 'transform',
+                transitionDuration: '180ms',
+                transitionTimingFunction: 'var(--ease-enter)',
+              }}
+              className="flex"
+            >
+              {images.map((src, index) => (
+                <div
+                  key={`${src}-${index}`}
+                  className="w-full basis-full shrink-0"
+                >
+                  <FadeImage
+                    src={src}
+                    alt={`${product.name}, view ${index + 1}`}
+                    aspectClassName="aspect-[4/5]"
+                    eager
+                  />
+                </div>
+              ))}
+            </div>
+
+            {totalImages > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={prevImage}
+                  aria-label="Previous product image"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center bg-surface text-ink transition-opacity duration-150 hover:opacity-80 cursor-pointer"
+                >
+                  <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+                <button
+                  type="button"
+                  onClick={nextImage}
+                  aria-label="Next product image"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center bg-surface text-ink transition-opacity duration-150 hover:opacity-80 cursor-pointer"
+                >
+                  <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+
+                <div className="absolute inset-x-0 bottom-2 flex items-center justify-center">
+                  {images.map((_, index) => (
+                    <button
+                      key={index}
+                      type="button"
+                      onClick={() => setActiveImage(index)}
+                      aria-label={`View image ${index + 1}`}
+                      aria-current={activeImage === index ? 'true' : 'false'}
+                      className="inline-flex h-11 w-11 items-center justify-center cursor-pointer"
+                    >
+                      <span
+                        className={`block h-2.5 w-2.5 border border-ink transition-opacity duration-150 ${
+                          activeImage === index ? 'bg-ink' : 'bg-surface'
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Purchase & Info Module focused on price and Add to bag */}
+        <div className="lg:col-span-5">
+          <div className="lg:sticky lg:top-24">
+            {/* Breadcrumb */}
+            <nav aria-label="Breadcrumb" className="mb-6">
+              <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                <li>
+                  <Link
+                    to="/"
+                    className="inline-flex min-h-11 items-center hover:text-ink transition-opacity"
+                  >
+                    Home
+                  </Link>
+                </li>
+                <li aria-hidden="true">/</li>
+                <li>
+                  <Link
+                    to="/collection"
+                    className="inline-flex min-h-11 items-center hover:text-ink transition-opacity"
+                  >
+                    Catalog
+                  </Link>
+                </li>
+                <li aria-hidden="true">/</li>
+                <li className="inline-flex min-h-11 items-center text-ink break-words">
+                  {product.name}
+                </li>
+              </ol>
+            </nav>
+
+            <div className="flex items-baseline justify-between gap-4">
+              <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-normal leading-[1.1] tracking-tight text-ink text-left">
+                {product.name}
+              </h1>
+              <span className="text-xl font-normal tabular-nums text-ink whitespace-nowrap shrink-0">
+                {formatNaira(product.priceKobo)}
+              </span>
+            </div>
+
+            <div className="mt-4 space-y-1.5 text-xs font-normal text-muted text-left">
+              <p>Fabric: {product.fabric}</p>
+              <p className="text-ink">Size: {product.size} (One of one)</p>
+              <p>Condition: {CONDITION_LABELS[product.condition]}</p>
+            </div>
+
+            <p className="mt-5 text-sm font-normal leading-[1.5] text-ink text-left">
+              {product.description}
+            </p>
+
+            <div ref={mainActionRef} className="mt-6 space-y-3">
+              {isUnavailable ? (
+                <>
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex min-h-12 w-full items-center justify-center bg-surface-alt px-6 py-3 text-sm font-medium uppercase tracking-[0.16em] text-muted cursor-not-allowed"
+                  >
+                    {isReserved ? 'RESERVED' : 'SOLD'}
+                  </button>
+                  {isReserved && (
+                    <a
+                      href={buildSingleItemWhatsAppUrl(product)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-press inline-flex min-h-12 w-full items-center justify-center border border-line bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-80"
+                    >
+                      Inquire via WhatsApp
+                    </a>
+                  )}
+                </>
+              ) : (
+                <>
+                  {inBag ? (
+                    <div className="space-y-6 pb-3">
+                      <button
+                        type="button"
+                        onClick={openBag}
+                        className="inline-flex min-h-12 w-full items-center justify-center bg-surface-alt px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-80 cursor-pointer"
+                      >
+                        In your bag
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeItem(product.id)}
+                        className="inline-flex min-h-11 w-full items-center justify-center px-6 py-2.5 text-xs font-normal text-muted underline underline-offset-4 transition-opacity duration-150 hover:text-ink cursor-pointer"
+                      >
+                        Remove from bag
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => addItem(product)}
+                      className="inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85 cursor-pointer"
+                    >
+                      Add to bag
+                    </button>
+                  )}
+
+                  <a
+                    href={buildSingleItemWhatsAppUrl(product)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-press inline-flex min-h-12 w-full items-center justify-center border border-line bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-80"
+                  >
+                    Claim or inquire via WhatsApp
+                  </a>
+                </>
+              )}
+            </div>
+
+            {/* Unnumbered collapsible accordions */}
+            <div className="mt-8 border-t border-line divide-y divide-line">
+              <div>
+                <button
+                  type="button"
+                  onClick={() => toggleAccordion(1)}
+                  aria-expanded={openAccordion === 1}
+                  className="flex min-h-11 w-full items-center justify-between py-3.5 text-left text-xs font-medium text-ink transition-opacity hover:opacity-70 cursor-pointer"
+                >
+                  <span>Fit &amp; measurements</span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-muted transition-transform duration-150 ${
+                      openAccordion === 1 ? 'rotate-180' : ''
+                    }`}
+                    strokeWidth={1.5}
+                  />
+                </button>
+                {openAccordion === 1 && (
+                  <div className="pb-4 text-xs leading-[1.5] text-muted space-y-1.5 text-left">
+                    <p>{product.measurements}</p>
+                    <p>One-of-one garment measured flat on studio table.</p>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => toggleAccordion(2)}
+                  aria-expanded={openAccordion === 2}
+                  className="flex min-h-11 w-full items-center justify-between py-3.5 text-left text-xs font-medium text-ink transition-opacity hover:opacity-70 cursor-pointer"
+                >
+                  <span>Details</span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-muted transition-transform duration-150 ${
+                      openAccordion === 2 ? 'rotate-180' : ''
+                    }`}
+                    strokeWidth={1.5}
+                  />
+                </button>
+                {openAccordion === 2 && (
+                  <ul className="pb-4 text-xs leading-[1.5] text-muted list-disc pl-4 space-y-1 text-left">
+                    {product.details.map((detail, index) => (
+                      <li key={index}>{detail}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => toggleAccordion(3)}
+                  aria-expanded={openAccordion === 3}
+                  className="flex min-h-11 w-full items-center justify-between py-3.5 text-left text-xs font-medium text-ink transition-opacity hover:opacity-70 cursor-pointer"
+                >
+                  <span>Fabric &amp; care</span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-muted transition-transform duration-150 ${
+                      openAccordion === 3 ? 'rotate-180' : ''
+                    }`}
+                    strokeWidth={1.5}
+                  />
+                </button>
+                {openAccordion === 3 && (
+                  <div className="pb-4 text-xs leading-[1.5] text-muted space-y-1.5 text-left">
+                    <p>Fabric: {product.fabric}</p>
+                    <p>Care: {product.care}</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Related products */}
+      {related.length > 0 && (
+        <section
+          aria-label="You might also like"
+          className="mt-16 pt-4"
+        >
+          <h2 className="font-[family-name:var(--font-display)] text-xl font-normal leading-[1.1] text-ink text-left">
+            You might also like
+          </h2>
+          <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-8 lg:grid-cols-4 lg:gap-x-6">
+            {related.map((item) => (
+              <ProductCard key={item.id} product={item} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Mobile sticky bottom Add to bag bar (56px tall) when main button scrolls out of view */}
+      <div
+        aria-hidden={!showStickyBar}
+        style={{
+          transitionProperty: 'transform, opacity',
+          transitionDuration: '180ms',
+          transitionTimingFunction: showStickyBar
+            ? 'var(--ease-enter)'
+            : 'var(--ease-leave)',
+        }}
+        className={`fixed inset-x-0 bottom-0 z-20 flex h-14 items-center justify-between gap-4 border-t border-line bg-surface px-4 md:hidden ${
+          showStickyBar
+            ? 'translate-y-0 opacity-100 pointer-events-auto'
+            : 'translate-y-full opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-ink truncate">{product.name}</p>
+          <p className="text-xs tabular-nums text-muted">
+            {formatNaira(product.priceKobo)}
+          </p>
+        </div>
+
+        {isUnavailable ? (
+          <button
+            type="button"
+            disabled
+            className="inline-flex h-11 shrink-0 items-center justify-center bg-surface-alt px-5 text-xs font-medium uppercase tracking-[0.14em] text-muted cursor-not-allowed"
+          >
+            {isReserved ? 'RESERVED' : 'SOLD'}
+          </button>
+        ) : inBag ? (
+          <button
+            type="button"
+            onClick={openBag}
+            className="inline-flex h-11 shrink-0 items-center justify-center bg-surface-alt px-5 text-xs font-medium text-ink cursor-pointer"
+          >
+            In your bag
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => addItem(product)}
+            className="inline-flex h-11 shrink-0 items-center justify-center bg-ink px-6 text-xs font-medium text-surface cursor-pointer"
+          >
+            Add to bag
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

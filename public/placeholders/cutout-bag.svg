@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" fill="none">
+  <!-- SAMPLE cutout: leather crossbody / woven tote -->
+  <path d="M64 96C64 52 90 26 120 26C150 26 176 52 176 96" stroke="#111111" stroke-width="6" stroke-linecap="round"/>
+  <rect x="44" y="88" width="152" height="118" rx="2" fill="#3B2B22" stroke="#111111" stroke-width="2.5"/>
+  <line x1="44" y1="128" x2="196" y2="128" stroke="#111111" stroke-width="1.8"/>
+  <line x1="44" y1="168" x2="196" y2="168" stroke="#111111" stroke-width="1.8"/>
+  <line x1="95" y1="88" x2="95" y2="206" stroke="#111111" stroke-width="1.8"/>
+  <line x1="145" y1="88" x2="145" y2="206" stroke="#111111" stroke-width="1.8"/>
+  <rect x="112" y="122" width="16" height="12" fill="#D4C7B0" stroke="#111111" stroke-width="1.5"/>
+</svg>
