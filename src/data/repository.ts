@@ -6,7 +6,7 @@ import type {
   ProductFilters,
   SiteSettings,
 } from '../types';
-import { mockRepository } from './mockRepository';
+import { supabaseRepository } from './supabaseRepository';
 
 export interface StoreRepository {
   listProducts(filters?: ProductFilters): Promise<Product[]>;
@@ -20,15 +20,8 @@ export interface StoreRepository {
   listLooks(): Promise<LookbookEntry[]>;
   addLook(input: NewLookbookEntryInput): Promise<LookbookEntry>;
   deleteLook(id: string): Promise<void>;
-  resetLocalData(): Promise<void>;
-  getCustomCounts(): { products: number; looks: number };
   subscribe(listener: () => void): () => void;
   getSiteSettings(): Promise<SiteSettings>;
 }
 
-/**
- * Single repository entrypoint used by all storefront components/pages.
- * To connect Supabase later, implement StoreRepository in a supabaseRepository module
- * and swap the exported binding here.
- */
-export const repository: StoreRepository = mockRepository;
+export const repository: StoreRepository = supabaseRepository;

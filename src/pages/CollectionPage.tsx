@@ -124,6 +124,7 @@ export function CollectionPage() {
 
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [repoVersion, setRepoVersion] = useState(0);
 
   useEffect(() => {
@@ -146,6 +147,7 @@ export function CollectionPage() {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setLoadError(null);
 
     repository
       .listProducts({
@@ -160,6 +162,16 @@ export function CollectionPage() {
       })
       .then((list) => {
         if (active) setProducts(list);
+      })
+      .catch((err) => {
+        if (active) {
+          setProducts([]);
+          setLoadError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to load catalog from Supabase.',
+          );
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -606,6 +618,13 @@ export function CollectionPage() {
                 <div className="h-3 w-1/2 bg-surface-alt" />
               </div>
             ))}
+          </div>
+        ) : loadError ? (
+          <div
+            role="alert"
+            className="border border-line bg-surface-alt px-4 py-4 text-xs leading-[1.5] text-ink text-left"
+          >
+            {loadError}
           </div>
         ) : products.length === 0 ? (
           <div className="py-14 text-left">

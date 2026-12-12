@@ -85,6 +85,7 @@ export interface NewProductInput {
   category: ProductCategory;
   status: ProductStatus;
   imageUrl: string;
+  imageFile?: File | null;
   featuredOnHome?: boolean;
   measurements?: string;
   details?: string[];
@@ -96,6 +97,7 @@ export interface NewProductInput {
 export interface NewLookbookEntryInput {
   title: string;
   lookImageUrl: string;
+  lookImageFile?: File | null;
   taggedProductIds: string[];
   pins?: Pin[];
 }

@@ -23,6 +23,8 @@ export function ProductPage() {
   const [product, setProduct] = useState<Product | null>(null);
   const [related, setRelated] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [repoVersion, setRepoVersion] = useState(0);
   const [activeImage, setActiveImage] = useState(0);
   const [openAccordion, setOpenAccordion] = useState<number | null>(1);
   const [showStickyBar, setShowStickyBar] = useState(false);
@@ -31,8 +33,15 @@ export function ProductPage() {
   const mainActionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    return repository.subscribe(() => {
+      setRepoVersion((v) => v + 1);
+    });
+  }, []);
+
+  useEffect(() => {
     let active = true;
     setLoading(true);
+    setLoadError(null);
     setActiveImage(0);
     setOpenAccordion(1);
     setShowStickyBar(false);
@@ -67,6 +76,17 @@ export function ProductPage() {
           setRelated([]);
         }
       })
+      .catch((err) => {
+        if (active) {
+          setProduct(null);
+          setRelated([]);
+          setLoadError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to load garment details from Supabase.',
+          );
+        }
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -74,7 +94,7 @@ export function ProductPage() {
     return () => {
       active = false;
     };
-  }, [slug]);
+  }, [slug, repoVersion]);
 
   useEffect(() => {
     const target = mainActionRef.current;
@@ -105,6 +125,25 @@ export function ProductPage() {
             <div className="h-24 w-full bg-surface-alt" />
           </div>
         </div>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+        <p
+          role="alert"
+          className="max-w-xl border border-line bg-surface-alt px-4 py-3 text-xs leading-[1.5] text-ink text-left"
+        >
+          {loadError}
+        </p>
+        <Link
+          to="/collection"
+          className="btn-press mt-6 inline-flex min-h-12 items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface"
+        >
+          Back to collection
+        </Link>
       </div>
     );
   }

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { repository } from '../data/repository';
+import { isSupabaseConfigured, supabaseConfigError } from '../lib/supabase';
 import type {
   LookbookEntry,
   NewLookbookEntryInput,
@@ -19,14 +20,14 @@ interface StoreContextValue {
   products: Product[];
   looks: LookbookEntry[];
   loading: boolean;
-  customCounts: { products: number; looks: number };
+  error: string | null;
+  refresh: () => Promise<void>;
   addProduct: (input: NewProductInput) => Promise<Product>;
   updateProduct: (id: string, input: NewProductInput) => Promise<Product>;
   deleteProduct: (id: string) => Promise<void>;
   toggleProductHomepage: (id: string) => Promise<void>;
   addLook: (input: NewLookbookEntryInput) => Promise<LookbookEntry>;
   deleteLook: (id: string) => Promise<void>;
-  resetLocalData: () => Promise<void>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -34,20 +35,35 @@ const StoreContext = createContext<StoreContextValue | null>(null);
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [looks, setLooks] = useState<LookbookEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [customCounts, setCustomCounts] = useState(() =>
-    repository.getCustomCounts(),
-  );
+  const [loading, setLoading] = useState(isSupabaseConfigured);
+  const [error, setError] = useState<string | null>(supabaseConfigError);
 
   const refresh = useCallback(async () => {
-    const [allProducts, allLooks] = await Promise.all([
-      repository.listProducts({ sort: 'newest' }),
-      repository.listLooks(),
-    ]);
-    setProducts(allProducts);
-    setLooks(allLooks);
-    setCustomCounts(repository.getCustomCounts());
-    setLoading(false);
+    if (!isSupabaseConfigured) {
+      setProducts([]);
+      setLooks([]);
+      setError(supabaseConfigError);
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const [allProducts, allLooks] = await Promise.all([
+        repository.listProducts({ sort: 'newest' }),
+        repository.listLooks(),
+      ]);
+      setProducts(allProducts);
+      setLooks(allLooks);
+      setError(null);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load catalog data from Supabase.',
+      );
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -84,36 +100,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     await repository.deleteLook(id);
   }, []);
 
-  const resetLocalData = useCallback(async () => {
-    await repository.resetLocalData();
-  }, []);
-
   const value = useMemo<StoreContextValue>(
     () => ({
       products,
       looks,
       loading,
-      customCounts,
+      error,
+      refresh,
       addProduct,
       updateProduct,
       deleteProduct,
       toggleProductHomepage,
       addLook,
       deleteLook,
-      resetLocalData,
     }),
     [
       products,
       looks,
       loading,
-      customCounts,
+      error,
+      refresh,
       addProduct,
       updateProduct,
       deleteProduct,
       toggleProductHomepage,
       addLook,
       deleteLook,
-      resetLocalData,
     ],
   );
 

@@ -6,7 +6,7 @@ import { useStore } from '../context/StoreContext';
 import type { Product } from '../types';
 
 export function HomePage() {
-  const { products, looks, loading } = useStore();
+  const { products, looks, loading, error } = useStore();
 
   const productsById = useMemo(
     () =>
@@ -18,7 +18,7 @@ export function HomePage() {
   );
 
   const newArrivals = useMemo(
-    () => products.filter((item) => item.featuredOnHome).slice(0, 4),
+    () => products.filter((item) => item.featuredOnHome),
     [products],
   );
 
@@ -38,6 +38,15 @@ export function HomePage() {
             discovered in Nigeria. Wear something with a story.
           </p>
         </div>
+
+        {error && (
+          <p
+            role="alert"
+            className="mt-6 max-w-2xl border border-line bg-surface-alt px-4 py-3 text-xs leading-[1.5] text-ink text-left"
+          >
+            {error}
+          </p>
+        )}
       </section>
 
       {/* 2. Shop the look */}
@@ -65,6 +74,11 @@ export function HomePage() {
                 </div>
               ))}
             </div>
+          ) : error ? null : newArrivals.length === 0 ? (
+            <p className="text-sm text-muted text-left">
+              No pieces are currently featured on the homepage. Browse the full
+              collection below.
+            </p>
           ) : (
             <div className="grid grid-cols-2 gap-x-4 gap-y-10 lg:grid-cols-4 lg:gap-x-6">
               {newArrivals.map((product) => (

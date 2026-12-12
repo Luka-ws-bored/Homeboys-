@@ -1,5 +1,6 @@
 import { Download, X } from 'lucide-react';
 import {
+  useEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -10,9 +11,9 @@ import { Link } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import {
   getAdminSession,
-  PROTOTYPE_ADMIN_PASSCODE,
   signInAdmin,
   signOutAdmin,
+  subscribeAdminAuth,
   type AdminSession,
 } from '../lib/adminAuth';
 import {
@@ -22,6 +23,7 @@ import {
 } from '../lib/csvExport';
 import { readImageFileAsDataUrl } from '../lib/imageUpload';
 import { formatNaira } from '../lib/money';
+import { isSupabaseConfigured, supabaseConfigError } from '../lib/supabase';
 import type {
   Audience,
   Condition,
@@ -45,28 +47,32 @@ export function AdminPage() {
   const {
     products,
     looks,
-    customCounts,
+    loading: storeLoading,
+    error: storeError,
     addProduct,
     updateProduct,
     deleteProduct,
     toggleProductHomepage,
     addLook,
     deleteLook,
-    resetLocalData,
   } = useStore();
 
-  // Admin auth gate state
-  const [session, setSession] = useState<AdminSession | null>(() =>
-    getAdminSession(),
-  );
+  // Supabase Auth session state
+  const [session, setSession] = useState<AdminSession | null>(null);
+  const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
   const [loginEmail, setLoginEmail] = useState('');
-  const [loginPasscode, setLoginPasscode] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loginPending, setLoginPending] = useState(false);
+
+  // Catalog / lookbook action feedback
+  const [actionError, setActionError] = useState('');
+  const [busyItemId, setBusyItemId] = useState<string | null>(null);
 
   // Product form state (supports Add & Edit)
   const productFileRef = useRef<HTMLInputElement>(null);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [productImageFile, setProductImageFile] = useState<File | null>(null);
   const [productImageUrl, setProductImageUrl] = useState('');
   const [productImageName, setProductImageName] = useState('');
   const [productName, setProductName] = useState('');
@@ -93,6 +99,7 @@ export function AdminPage() {
   // Lookbook form state + visual pin coordinates
   const lookFileRef = useRef<HTMLInputElement>(null);
   const lookCanvasRef = useRef<HTMLDivElement>(null);
+  const [lookImageFile, setLookImageFile] = useState<File | null>(null);
   const [lookImageUrl, setLookImageUrl] = useState('');
   const [lookImageName, setLookImageName] = useState('');
   const [lookTitle, setLookTitle] = useState('');
@@ -107,6 +114,43 @@ export function AdminPage() {
   const [lookError, setLookError] = useState('');
   const [savedLookTitle, setSavedLookTitle] = useState('');
 
+  useEffect(() => {
+    if (!isSupabaseConfigured) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let active = true;
+    getAdminSession()
+      .then((currentSession) => {
+        if (active) setSession(currentSession);
+      })
+      .catch((err) => {
+        if (active) {
+          setLoginError(
+            err instanceof Error
+              ? err.message
+              : 'Could not verify existing admin session.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+
+    const unsubscribe = subscribeAdminAuth((nextSession) => {
+      if (active) {
+        setSession(nextSession);
+        setAuthLoading(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
   const parsedPrice = productPriceDigits
     ? Number.parseInt(productPriceDigits, 10)
     : 0;
@@ -120,9 +164,9 @@ export function AdminPage() {
     setLoginError('');
     setLoginPending(true);
     try {
-      const nextSession = await signInAdmin(loginEmail, loginPasscode);
+      const nextSession = await signInAdmin(loginEmail, loginPassword);
       setSession(nextSession);
-      setLoginPasscode('');
+      setLoginPassword('');
     } catch (err) {
       setLoginError(
         err instanceof Error ? err.message : 'Unable to sign in.',
@@ -133,9 +177,29 @@ export function AdminPage() {
   };
 
   const handleSignOut = async () => {
-    await signOutAdmin();
-    setSession(null);
+    setActionError('');
+    try {
+      await signOutAdmin();
+      setSession(null);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Unable to sign out.',
+      );
+    }
   };
+
+  if (authLoading) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-14 sm:px-6 sm:py-20">
+        <div className="border border-line bg-surface p-6 sm:p-8 text-left space-y-4">
+          <div className="h-7 w-48 bg-surface-alt" />
+          <div className="h-4 w-full bg-surface-alt" />
+          <div className="h-11 w-full bg-surface-alt" />
+          <div className="h-11 w-full bg-surface-alt" />
+        </div>
+      </div>
+    );
+  }
 
   if (!session) {
     return (
@@ -145,9 +209,18 @@ export function AdminPage() {
             Studio Admin Sign In
           </h1>
           <p className="mt-3 text-xs leading-[1.5] text-muted">
-            Sign in to add garments and tag lookbook entries before connecting
-            Supabase Auth.
+            Sign in with your studio Supabase account to manage garments,
+            uploads, and lookbook tags.
           </p>
+
+          {supabaseConfigError && (
+            <p
+              role="alert"
+              className="mt-5 border border-line bg-surface-alt px-3.5 py-3 text-xs leading-[1.5] text-ink"
+            >
+              {supabaseConfigError}
+            </p>
+          )}
 
           <form onSubmit={handleLoginSubmit} className="mt-6 space-y-5">
             <div>
@@ -161,28 +234,30 @@ export function AdminPage() {
                 id="admin-login-email"
                 type="email"
                 autoComplete="email"
+                disabled={!isSupabaseConfigured || loginPending}
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
                 placeholder="studio@homeboys.ng"
-                className="mt-2 min-h-11 w-full border border-line bg-surface px-3.5 py-2 text-sm text-ink focus:border-ink focus:outline-none"
+                className="mt-2 min-h-11 w-full border border-line bg-surface px-3.5 py-2 text-sm text-ink focus:border-ink focus:outline-none disabled:opacity-50"
               />
             </div>
 
             <div>
               <label
-                htmlFor="admin-login-passcode"
+                htmlFor="admin-login-password"
                 className="block text-xs font-medium text-ink"
               >
-                Passcode
+                Password
               </label>
               <input
-                id="admin-login-passcode"
+                id="admin-login-password"
                 type="password"
                 autoComplete="current-password"
-                value={loginPasscode}
-                onChange={(e) => setLoginPasscode(e.target.value)}
-                placeholder="Enter studio passcode"
-                className="mt-2 min-h-11 w-full border border-line bg-surface px-3.5 py-2 text-sm text-ink focus:border-ink focus:outline-none"
+                disabled={!isSupabaseConfigured || loginPending}
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="Enter your password"
+                className="mt-2 min-h-11 w-full border border-line bg-surface px-3.5 py-2 text-sm text-ink focus:border-ink focus:outline-none disabled:opacity-50"
               />
             </div>
 
@@ -197,17 +272,12 @@ export function AdminPage() {
 
             <button
               type="submit"
-              disabled={loginPending}
+              disabled={!isSupabaseConfigured || loginPending}
               className="inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85 disabled:opacity-50 cursor-pointer"
             >
               {loginPending ? 'Signing in...' : 'Sign in'}
             </button>
           </form>
-
-          <p className="mt-5 border-t border-line pt-4 text-[11px] leading-[1.5] text-muted">
-            Local prototype test passcode:{' '}
-            <span className="text-ink select-all">{PROTOTYPE_ADMIN_PASSCODE}</span>
-          </p>
         </div>
       </div>
     );
@@ -218,10 +288,13 @@ export function AdminPage() {
     if (!file) return;
     setProductError('');
     try {
-      const dataUrl = await readImageFileAsDataUrl(file);
-      setProductImageUrl(dataUrl);
+      const previewUrl = await readImageFileAsDataUrl(file);
+      setProductImageFile(file);
+      setProductImageUrl(previewUrl);
       setProductImageName(file.name);
     } catch (err) {
+      setProductImageFile(null);
+      if (productFileRef.current) productFileRef.current.value = '';
       setProductError(
         err instanceof Error ? err.message : 'Unable to load product image.',
       );
@@ -238,12 +311,15 @@ export function AdminPage() {
     if (!file) return;
     setLookError('');
     try {
-      const dataUrl = await readImageFileAsDataUrl(file);
-      setLookImageUrl(dataUrl);
+      const previewUrl = await readImageFileAsDataUrl(file);
+      setLookImageFile(file);
+      setLookImageUrl(previewUrl);
       setLookImageName(file.name);
       setPendingCoords(null);
       setLookPins([]);
     } catch (err) {
+      setLookImageFile(null);
+      if (lookFileRef.current) lookFileRef.current.value = '';
       setLookError(
         err instanceof Error ? err.message : 'Unable to load lookbook photo.',
       );
@@ -290,6 +366,7 @@ export function AdminPage() {
 
   const resetProductForm = () => {
     setEditingProductId(null);
+    setProductImageFile(null);
     setProductImageUrl('');
     setProductImageName('');
     setProductName('');
@@ -308,6 +385,7 @@ export function AdminPage() {
 
   const handleStartEditProduct = (item: Product) => {
     setEditingProductId(item.id);
+    setProductImageFile(null);
     setProductImageUrl(item.imageUrl);
     setProductImageName('');
     setProductName(item.name);
@@ -343,7 +421,7 @@ export function AdminPage() {
     setSavedProductSlug('');
     setSavedProductName('');
 
-    if (!productImageUrl) {
+    if (!productImageFile && !productImageUrl) {
       setProductError('Upload a garment photo first.');
       return;
     }
@@ -373,7 +451,8 @@ export function AdminPage() {
       audience: productAudience,
       category: productCategory,
       status: productStatus,
-      imageUrl: productImageUrl,
+      imageUrl: productImageFile ? '' : productImageUrl,
+      imageFile: productImageFile,
       featuredOnHome: productFeaturedOnHome,
       measurements: productMeasurements.trim() || undefined,
       details: parsedDetails.length > 0 ? parsedDetails : undefined,
@@ -414,7 +493,7 @@ export function AdminPage() {
     setLookError('');
     setSavedLookTitle('');
 
-    if (!lookImageUrl) {
+    if (!lookImageFile && !lookImageUrl) {
       setLookError('Upload a model / look photo first.');
       return;
     }
@@ -431,12 +510,14 @@ export function AdminPage() {
     try {
       const created = await addLook({
         title: lookTitle,
-        lookImageUrl,
+        lookImageUrl: lookImageFile ? '' : lookImageUrl,
+        lookImageFile,
         taggedProductIds,
         pins: lookPins,
       });
 
       setSavedLookTitle(created.title);
+      setLookImageFile(null);
       setLookImageUrl('');
       setLookImageName('');
       setLookTitle('');
@@ -453,8 +534,7 @@ export function AdminPage() {
     }
   };
 
-  const hasCustomData = customCounts.products > 0 || customCounts.looks > 0;
-  const productsById = products.reduce<Record<string, (typeof products)[number]>>(
+  const productsById = products.reduce<Record<string, Product>>(
     (acc, item) => {
       acc[item.id] = item;
       return acc;
@@ -462,18 +542,54 @@ export function AdminPage() {
     {},
   );
 
-  const handleDeleteProduct = async (productId: string) => {
-    await deleteProduct(productId);
-    if (editingProductId === productId) {
-      resetProductForm();
+  const handleToggleHomepage = async (productId: string) => {
+    setActionError('');
+    setBusyItemId(productId);
+    try {
+      await toggleProductHomepage(productId);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Could not update homepage placement.',
+      );
+    } finally {
+      setBusyItemId(null);
     }
-    setTaggedProductIds((prev) => prev.filter((id) => id !== productId));
-    setLookPins((prev) => prev.filter((pin) => pin.productId !== productId));
-    setPendingPinProductId((prev) => (prev === productId ? '' : prev));
+  };
+
+  const handleDeleteProduct = async (productId: string) => {
+    setActionError('');
+    setBusyItemId(productId);
+    try {
+      await deleteProduct(productId);
+      if (editingProductId === productId) {
+        resetProductForm();
+      }
+      setTaggedProductIds((prev) => prev.filter((id) => id !== productId));
+      setLookPins((prev) => prev.filter((pin) => pin.productId !== productId));
+      setPendingPinProductId((prev) => (prev === productId ? '' : prev));
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Could not delete product.',
+      );
+    } finally {
+      setBusyItemId(null);
+    }
   };
 
   const handleDeleteLook = async (lookId: string) => {
-    await deleteLook(lookId);
+    setActionError('');
+    setBusyItemId(lookId);
+    try {
+      await deleteLook(lookId);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Could not delete lookbook entry.',
+      );
+    } finally {
+      setBusyItemId(null);
+    }
   };
 
   return (
@@ -484,9 +600,8 @@ export function AdminPage() {
             Studio Admin
           </h1>
           <p className="mt-3 text-sm font-normal leading-[1.5] text-muted text-left">
-            Add one-of-one garments and pin lookbook entries locally before
-            connecting Supabase. Saved items appear immediately across the
-            storefront.
+            Signed in as {session.email}. Changes upload to storage and update
+            the live storefront immediately.
           </p>
         </div>
 
@@ -500,24 +615,13 @@ export function AdminPage() {
             onClick={() => exportArchiveCsv(products, looks, productsById)}
             className="inline-flex min-h-11 items-center gap-2 border border-line bg-surface px-3.5 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-75 disabled:opacity-40 cursor-pointer"
           >
-            <Download className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            <Download
+              className="h-3.5 w-3.5"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
             <span>Export CSV</span>
           </button>
-          {hasCustomData && (
-            <button
-              type="button"
-              onClick={() => {
-                void resetLocalData();
-                resetProductForm();
-                setSavedProductSlug('');
-                setSavedProductName('');
-                setSavedLookTitle('');
-              }}
-              className="inline-flex min-h-11 items-center border border-line bg-surface px-3.5 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-75 cursor-pointer"
-            >
-              Reset local test data ({customCounts.products + customCounts.looks})
-            </button>
-          )}
           <button
             type="button"
             onClick={() => void handleSignOut()}
@@ -527,6 +631,15 @@ export function AdminPage() {
           </button>
         </div>
       </header>
+
+      {(storeError || actionError) && (
+        <p
+          role="alert"
+          className="mt-6 border border-line bg-surface-alt px-4 py-3 text-xs leading-[1.5] text-ink text-left"
+        >
+          {actionError || storeError}
+        </p>
+      )}
 
       <div className="mt-10 grid grid-cols-1 gap-12 lg:grid-cols-2 lg:gap-14">
         {/* 1. Product form (Add & Edit) */}
@@ -542,7 +655,7 @@ export function AdminPage() {
               <p className="mt-2 text-xs text-muted">
                 {editingProductId
                   ? 'Update garment information or optional fit, detail, and care notes.'
-                  : 'New garments save directly to the active archive and New arrivals.'}
+                  : 'New garments upload to media storage and save directly to the live catalog.'}
               </p>
             </div>
             {editingProductId && (
@@ -590,11 +703,15 @@ export function AdminPage() {
                     onChange={handleProductFileChange}
                     className="block w-full text-xs text-muted file:mr-3 file:min-h-11 file:border file:border-line file:bg-surface file:px-4 file:py-2 file:font-mono file:text-xs file:text-ink file:cursor-pointer hover:file:bg-surface-alt"
                   />
-                  {productImageName && (
+                  {productImageName ? (
                     <p className="text-xs text-muted break-all">
                       Selected: {productImageName}
                     </p>
-                  )}
+                  ) : editingProductId && productImageUrl ? (
+                    <p className="text-xs text-muted">
+                      Using current saved photo unless you select a new file.
+                    </p>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -880,7 +997,7 @@ export function AdminPage() {
           <div className="border-b border-line pb-4">
             <h2
               id="admin-lookbook-heading"
-              className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-normal leading-[1.1] text-ink"
+              className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-normal leading-[1.15] text-ink"
             >
               Add lookbook entry
             </h2>
@@ -1089,42 +1206,48 @@ export function AdminPage() {
                 </span>
               </div>
 
-              <div className="mt-2 max-h-72 overflow-y-auto border border-line divide-y divide-line bg-surface">
-                {products.map((item) => {
-                  const checked = taggedProductIds.includes(item.id);
-                  return (
-                    <label
-                      key={item.id}
-                      className={`flex min-h-14 cursor-pointer items-center gap-3 px-3 py-2 transition-colors duration-150 ${
-                        checked ? 'bg-surface-alt' : 'hover:bg-surface-alt/60'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleTaggedProduct(item.id)}
-                        className="h-4 w-4 shrink-0 accent-ink cursor-pointer"
-                      />
-                      <img
-                        src={item.imageUrl}
-                        alt={item.name}
-                        className="h-11 w-8 shrink-0 bg-surface-alt object-cover"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-normal text-ink">
-                          {item.name}
-                        </p>
-                        <p className="text-[11px] text-muted">
-                          {item.audience} · {item.category}
-                        </p>
-                      </div>
-                      <span className="text-xs tabular-nums text-ink shrink-0">
-                        {formatNaira(item.priceNaira)}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
+              {products.length === 0 ? (
+                <p className="mt-2 border border-line bg-surface-alt px-3.5 py-3 text-xs text-muted">
+                  Add at least one garment first to tag it in a look.
+                </p>
+              ) : (
+                <div className="mt-2 max-h-72 overflow-y-auto border border-line divide-y divide-line bg-surface">
+                  {products.map((item) => {
+                    const checked = taggedProductIds.includes(item.id);
+                    return (
+                      <label
+                        key={item.id}
+                        className={`flex min-h-14 cursor-pointer items-center gap-3 px-3 py-2 transition-colors duration-150 ${
+                          checked ? 'bg-surface-alt' : 'hover:bg-surface-alt/60'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleTaggedProduct(item.id)}
+                          className="h-4 w-4 shrink-0 accent-ink cursor-pointer"
+                        />
+                        <img
+                          src={item.imageUrl}
+                          alt={item.name}
+                          className="h-11 w-8 shrink-0 bg-surface-alt object-cover"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-normal text-ink">
+                            {item.name}
+                          </p>
+                          <p className="text-[11px] text-muted">
+                            {item.audience} · {item.category}
+                          </p>
+                        </div>
+                        <span className="text-xs tabular-nums text-ink shrink-0">
+                          {formatNaira(item.priceNaira)}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {lookError && (
@@ -1195,7 +1318,9 @@ export function AdminPage() {
             </div>
           </div>
 
-          {products.length === 0 ? (
+          {storeLoading ? (
+            <p className="py-8 text-xs text-muted">Loading catalog...</p>
+          ) : products.length === 0 ? (
             <p className="py-8 text-xs text-muted">
               No garments currently in the catalog.
             </p>
@@ -1204,6 +1329,7 @@ export function AdminPage() {
               {products.map((item) => {
                 const isFeatured = Boolean(item.featuredOnHome);
                 const isEditing = editingProductId === item.id;
+                const isBusy = busyItemId === item.id;
                 return (
                   <li
                     key={item.id}
@@ -1235,8 +1361,9 @@ export function AdminPage() {
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
+                        disabled={isBusy}
                         onClick={() => handleStartEditProduct(item)}
-                        className={`inline-flex min-h-11 items-center border px-3 py-2 text-xs transition-opacity duration-150 hover:opacity-80 cursor-pointer ${
+                        className={`inline-flex min-h-11 items-center border px-3 py-2 text-xs transition-opacity duration-150 hover:opacity-80 disabled:opacity-50 cursor-pointer ${
                           isEditing
                             ? 'border-ink bg-surface-alt text-ink'
                             : 'border-line bg-surface text-ink'
@@ -1246,9 +1373,10 @@ export function AdminPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void toggleProductHomepage(item.id)}
+                        disabled={isBusy}
+                        onClick={() => void handleToggleHomepage(item.id)}
                         aria-pressed={isFeatured}
-                        className={`inline-flex min-h-11 items-center border px-3 py-2 text-xs transition-opacity duration-150 hover:opacity-80 cursor-pointer ${
+                        className={`inline-flex min-h-11 items-center border px-3 py-2 text-xs transition-opacity duration-150 hover:opacity-80 disabled:opacity-50 cursor-pointer ${
                           isFeatured
                             ? 'border-ink bg-ink text-surface'
                             : 'border-line bg-surface text-ink'
@@ -1258,9 +1386,10 @@ export function AdminPage() {
                       </button>
                       <button
                         type="button"
+                        disabled={isBusy}
                         onClick={() => void handleDeleteProduct(item.id)}
                         aria-label={`Delete ${item.name}`}
-                        className="inline-flex min-h-11 items-center border border-line bg-surface px-3 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-70 cursor-pointer"
+                        className="inline-flex min-h-11 items-center border border-line bg-surface px-3 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-70 disabled:opacity-50 cursor-pointer"
                       >
                         Delete
                       </button>
@@ -1309,48 +1438,54 @@ export function AdminPage() {
             </div>
           </div>
 
-          {looks.length === 0 ? (
+          {storeLoading ? (
+            <p className="py-8 text-xs text-muted">Loading lookbook...</p>
+          ) : looks.length === 0 ? (
             <p className="py-8 text-xs text-muted">
               No lookbook entries currently published.
             </p>
           ) : (
             <ul className="divide-y divide-line border-b border-line">
-              {looks.map((look) => (
-                <li
-                  key={look.id}
-                  className="flex items-center justify-between gap-4 py-4"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <img
-                      src={look.lookImageUrl}
-                      alt={look.title}
-                      className="h-14 w-11 shrink-0 bg-surface-alt object-cover"
-                    />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-normal text-ink">
-                        {look.title}
-                      </p>
-                      <p className="mt-0.5 text-xs tabular-nums text-muted">
-                        {look.taggedProductIds.length}{' '}
-                        {look.taggedProductIds.length === 1
-                          ? 'garment'
-                          : 'garments'}{' '}
-                        · {(look.pins ?? []).length}{' '}
-                        {(look.pins ?? []).length === 1 ? 'pin' : 'pins'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteLook(look.id)}
-                    aria-label={`Delete ${look.title}`}
-                    className="inline-flex min-h-11 shrink-0 items-center border border-line bg-surface px-3 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-70 cursor-pointer"
+              {looks.map((look) => {
+                const isBusy = busyItemId === look.id;
+                return (
+                  <li
+                    key={look.id}
+                    className="flex items-center justify-between gap-4 py-4"
                   >
-                    Delete
-                  </button>
-                </li>
-              ))}
+                    <div className="flex min-w-0 items-center gap-3">
+                      <img
+                        src={look.lookImageUrl}
+                        alt={look.title}
+                        className="h-14 w-11 shrink-0 bg-surface-alt object-cover"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-normal text-ink">
+                          {look.title}
+                        </p>
+                        <p className="mt-0.5 text-xs tabular-nums text-muted">
+                          {look.taggedProductIds.length}{' '}
+                          {look.taggedProductIds.length === 1
+                            ? 'garment'
+                            : 'garments'}{' '}
+                          · {(look.pins ?? []).length}{' '}
+                          {(look.pins ?? []).length === 1 ? 'pin' : 'pins'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleDeleteLook(look.id)}
+                      aria-label={`Delete ${look.title}`}
+                      className="inline-flex min-h-11 shrink-0 items-center border border-line bg-surface px-3 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-70 disabled:opacity-50 cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

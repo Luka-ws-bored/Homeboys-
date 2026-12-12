@@ -106,6 +106,9 @@ export function BagProvider({ children }: { children: ReactNode }) {
           setItemIds(validIds);
         }
       })
+      .catch(() => {
+        // Keep stored item IDs intact if Supabase is temporarily unreachable
+      })
       .finally(() => {
         if (active) setIsLoadingItems(false);
       });
