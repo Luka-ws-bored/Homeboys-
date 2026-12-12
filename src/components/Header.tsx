@@ -20,9 +20,9 @@ const DROPDOWN_CATEGORIES = [
 ] as const;
 
 const CONDITION_QUICK_LINKS = [
-  { label: 'Mint', query: '?condition=mint' },
-  { label: 'Gently worn', query: '?condition=gently_worn' },
-  { label: 'Distressed', query: '?condition=distressed' },
+  { label: 'Mint', query: '?condition=Mint' },
+  { label: 'Gently Worn', query: '?condition=Gently%20Worn' },
+  { label: 'Distressed', query: '?condition=Distressed' },
 ] as const;
 
 export function Header({ onOpenMenu, onOpenSearch }: HeaderProps) {

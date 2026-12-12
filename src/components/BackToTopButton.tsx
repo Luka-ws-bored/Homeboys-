@@ -4,10 +4,11 @@ import { useLocation } from 'react-router-dom';
 
 export function BackToTopButton() {
   const [visible, setVisible] = useState(false);
+  const [bottomPx, setBottomPx] = useState(24);
   const { pathname } = useLocation();
 
   useEffect(() => {
-    const updateVisibility = () => {
+    const updatePositionAndVisibility = () => {
       const heroEl = document.querySelector<HTMLElement>('[data-hero-section]');
       if (heroEl) {
         const rect = heroEl.getBoundingClientRect();
@@ -15,15 +16,28 @@ export function BackToTopButton() {
       } else {
         setVisible(window.scrollY > 480);
       }
+
+      const isMobile = window.innerWidth < 768;
+      const isProductPage = pathname.startsWith('/product/');
+      const baseBottom = isMobile && isProductPage ? 76 : isMobile ? 20 : 24;
+
+      const footerEl = document.querySelector<HTMLElement>('footer');
+      if (footerEl) {
+        const footerRect = footerEl.getBoundingClientRect();
+        const overlapClearance = window.innerHeight - footerRect.top + 16;
+        setBottomPx(Math.max(baseBottom, overlapClearance));
+      } else {
+        setBottomPx(baseBottom);
+      }
     };
 
-    updateVisibility();
-    window.addEventListener('scroll', updateVisibility, { passive: true });
-    window.addEventListener('resize', updateVisibility, { passive: true });
+    updatePositionAndVisibility();
+    window.addEventListener('scroll', updatePositionAndVisibility, { passive: true });
+    window.addEventListener('resize', updatePositionAndVisibility, { passive: true });
 
     return () => {
-      window.removeEventListener('scroll', updateVisibility);
-      window.removeEventListener('resize', updateVisibility);
+      window.removeEventListener('scroll', updatePositionAndVisibility);
+      window.removeEventListener('resize', updatePositionAndVisibility);
     };
   }, [pathname]);
 
@@ -42,23 +56,24 @@ export function BackToTopButton() {
       type="button"
       onClick={scrollToTop}
       aria-label="Back to top"
+      title="Back to top"
       aria-hidden={!visible}
       tabIndex={visible ? 0 : -1}
       style={{
+        bottom: `${bottomPx}px`,
         transitionProperty: 'opacity, transform',
         transitionDuration: visible ? '200ms' : '160ms',
         transitionTimingFunction: visible
           ? 'var(--ease-enter)'
           : 'var(--ease-leave)',
       }}
-      className={`fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-30 inline-flex min-h-11 items-center gap-2 border border-line bg-surface px-4 py-2.5 text-xs font-normal text-ink shadow-layered hover:bg-surface-alt focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer ${
+      className={`fixed right-4 sm:right-6 z-30 inline-flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-ink shadow-layered hover:bg-surface-alt focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer ${
         visible
           ? 'opacity-100 translate-y-0 pointer-events-auto'
           : 'opacity-0 translate-y-3 pointer-events-none'
       }`}
     >
-      <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-      <span>Back to top</span>
+      <ArrowUp className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
     </button>
   );
 }

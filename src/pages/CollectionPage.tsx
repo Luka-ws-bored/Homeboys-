@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ProductCard } from '../components/ProductCard';
 import { repository } from '../data/repository';
-import { CONDITION_LABELS } from '../lib/constants';
 import type { Condition, Gender, Product, SortOption } from '../types';
 
 const CATEGORY_OPTIONS = [
@@ -13,7 +12,7 @@ const CATEGORY_OPTIONS = [
   { label: 'Accessories', value: 'Accessories' },
 ] as const;
 
-const CONDITION_OPTIONS: Condition[] = ['mint', 'gently_worn', 'distressed'];
+const CONDITION_OPTIONS: Condition[] = ['Mint', 'Gently Worn', 'Distressed'];
 const SIZE_OPTIONS = ['S', 'M', 'L', 'XL', 'One Size'] as const;
 
 type FilterGroupKey = 'category' | 'condition' | 'size' | 'availability';
@@ -37,9 +36,11 @@ function formatCategoryLabel(value: string): string {
 }
 
 function normalizeConditionParam(raw: string | null): Condition | '' {
-  if (raw === 'mint' || raw === 'gently_worn' || raw === 'distressed') {
-    return raw;
-  }
+  if (!raw) return '';
+  const normalized = raw.trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (normalized === 'mint') return 'Mint';
+  if (normalized === 'gently worn') return 'Gently Worn';
+  if (normalized === 'distressed') return 'Distressed';
   return '';
 }
 
@@ -123,6 +124,13 @@ export function CollectionPage() {
 
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [repoVersion, setRepoVersion] = useState(0);
+
+  useEffect(() => {
+    return repository.subscribe(() => {
+      setRepoVersion((v) => v + 1);
+    });
+  }, []);
 
   useEffect(() => {
     setSelectedCategory(urlCategory);
@@ -170,6 +178,7 @@ export function CollectionPage() {
     onlyNew,
     searchQuery,
     sort,
+    repoVersion,
   ]);
 
   const meta = getCollectionMeta(routeCategory, onlyNew, searchQuery);
@@ -235,7 +244,7 @@ export function CollectionPage() {
     if (selectedCondition) {
       chips.push({
         key: 'condition',
-        label: CONDITION_LABELS[selectedCondition],
+        label: selectedCondition,
         onRemove: () => updateConditionFilter(''),
       });
     }
@@ -290,13 +299,51 @@ export function CollectionPage() {
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-12">
       {/* Header & editorial intro */}
       <header className="pb-6 text-left">
-        <h1 className="font-[family-name:var(--font-display)] text-3xl sm:text-4xl font-normal leading-[1.1] tracking-tight text-ink">
+        <h1 className="font-[family-name:var(--font-display)] text-3xl sm:text-4xl font-normal leading-[1.15] text-ink">
           {meta.title}
         </h1>
         <p className="mt-3 max-w-xl text-sm font-normal leading-[1.5] text-muted text-left">
           {meta.intro}
         </p>
       </header>
+
+      {/* Quick condition filter bar */}
+      <div
+        role="group"
+        aria-label="Filter by condition"
+        className="flex flex-wrap items-center gap-2 pb-4"
+      >
+        <button
+          type="button"
+          onClick={() => updateConditionFilter('')}
+          aria-pressed={selectedCondition === ''}
+          className={`min-h-11 border px-4 py-2 text-xs transition-opacity duration-150 cursor-pointer ${
+            selectedCondition === ''
+              ? 'border-ink bg-ink text-surface'
+              : 'border-line bg-surface text-ink hover:opacity-75'
+          }`}
+        >
+          All
+        </button>
+        {CONDITION_OPTIONS.map((cond) => {
+          const active = selectedCondition === cond;
+          return (
+            <button
+              key={cond}
+              type="button"
+              onClick={() => updateConditionFilter(active ? '' : cond)}
+              aria-pressed={active}
+              className={`min-h-11 border px-4 py-2 text-xs transition-opacity duration-150 cursor-pointer ${
+                active
+                  ? 'border-ink bg-ink text-surface'
+                  : 'border-line bg-surface text-ink hover:opacity-75'
+              }`}
+            >
+              {cond}
+            </button>
+          );
+        })}
+      </div>
 
       {/* Controls row: Refine + piece count + sort select */}
       <div className="flex items-center justify-between gap-2 border-b border-line py-2.5">
@@ -432,7 +479,7 @@ export function CollectionPage() {
                             : 'border-line bg-surface text-ink hover:opacity-75'
                         }`}
                       >
-                        {CONDITION_LABELS[cond]}
+                        {cond}
                       </button>
                     );
                   })}

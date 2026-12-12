@@ -1,4 +1,11 @@
-import type { Look, Product, ProductFilters, SiteSettings } from '../types';
+import type {
+  LookbookEntry,
+  NewLookbookEntryInput,
+  NewProductInput,
+  Product,
+  ProductFilters,
+  SiteSettings,
+} from '../types';
 import { mockRepository } from './mockRepository';
 
 export interface StoreRepository {
@@ -6,7 +13,16 @@ export interface StoreRepository {
   getProductBySlug(slug: string): Promise<Product | null>;
   getProductById(id: string): Promise<Product | null>;
   getRelatedProducts(id: string, limit?: number): Promise<Product[]>;
-  listLooks(): Promise<Look[]>;
+  addProduct(input: NewProductInput): Promise<Product>;
+  updateProduct(id: string, input: NewProductInput): Promise<Product>;
+  deleteProduct(id: string): Promise<void>;
+  toggleProductHomepage(id: string): Promise<void>;
+  listLooks(): Promise<LookbookEntry[]>;
+  addLook(input: NewLookbookEntryInput): Promise<LookbookEntry>;
+  deleteLook(id: string): Promise<void>;
+  resetLocalData(): Promise<void>;
+  getCustomCounts(): { products: number; looks: number };
+  subscribe(listener: () => void): () => void;
   getSiteSettings(): Promise<SiteSettings>;
 }
 

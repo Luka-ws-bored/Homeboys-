@@ -9,6 +9,7 @@ const MENU_LINKS = [
   { label: 'Guys', to: '/collection/man' },
   { label: 'Shop all', to: '/collection' },
   { label: 'Support', to: '/support' },
+  { label: 'Admin', to: '/admin' },
 ] as const;
 
 const OFFICIAL_LINKS = [

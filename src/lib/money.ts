@@ -1,13 +1,7 @@
 /**
- * Format an integer kobo amount into Naira display format, e.g. 2500000 -> "₦25,000".
- * Omits decimals for whole Naira amounts and adds thousands separators.
+ * Format a whole Naira integer amount into Naira display format, e.g. 25000 -> "₦25,000".
  */
-export function formatNaira(kobo: number): string {
-  const naira = kobo / 100;
-  const isWhole = Number.isInteger(naira);
-
-  return `₦${naira.toLocaleString('en-NG', {
-    minimumFractionDigits: isWhole ? 0 : 2,
-    maximumFractionDigits: isWhole ? 0 : 2,
-  })}`;
+export function formatNaira(priceNaira: number): string {
+  const whole = Number.isFinite(priceNaira) ? Math.round(priceNaira) : 0;
+  return `₦${whole.toLocaleString('en-NG')}`;
 }

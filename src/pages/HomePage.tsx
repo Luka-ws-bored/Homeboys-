@@ -1,33 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { LookbookCarousel } from '../components/LookbookCarousel';
 import { ProductCard } from '../components/ProductCard';
-import { repository } from '../data/repository';
-import type { Look, Product } from '../types';
+import { useStore } from '../context/StoreContext';
+import type { Product } from '../types';
 
 export function HomePage() {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [looks, setLooks] = useState<Look[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    Promise.all([
-      repository.listProducts({ sort: 'newest' }),
-      repository.listLooks(),
-    ])
-      .then(([allProducts, allLooks]) => {
-        if (!active) return;
-        setProducts(allProducts);
-        setLooks(allLooks);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const { products, looks, loading } = useStore();
 
   const productsById = useMemo(
     () =>
@@ -39,7 +18,7 @@ export function HomePage() {
   );
 
   const newArrivals = useMemo(
-    () => products.filter((item) => item.isNew).slice(0, 4),
+    () => products.filter((item) => item.featuredOnHome).slice(0, 4),
     [products],
   );
 
@@ -51,7 +30,7 @@ export function HomePage() {
         className="mx-auto max-w-7xl px-4 pt-10 pb-4 sm:px-6 sm:pt-14 sm:pb-6 lg:px-8"
       >
         <div className="max-w-xl text-left">
-          <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-4xl font-normal leading-[1.1] tracking-tight text-ink text-left text-balance">
+          <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-4xl font-normal leading-[1.15] text-ink text-left text-balance">
             Curated Threads. One of One.
           </h1>
           <p className="mt-4 text-sm font-normal leading-[1.5] text-muted text-left">
@@ -71,7 +50,7 @@ export function HomePage() {
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="mb-8 flex items-baseline justify-between gap-4">
-            <h2 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-normal leading-[1.1] tracking-tight text-ink">
+            <h2 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-normal leading-[1.15] text-ink">
               New arrivals
             </h2>
           </div>

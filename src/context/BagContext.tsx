@@ -21,7 +21,7 @@ interface BagContextValue {
   items: Product[];
   isLoadingItems: boolean;
   isBagOpen: boolean;
-  totalKobo: number;
+  totalNaira: number;
   siteSettings: SiteSettings;
   openBag: () => void;
   closeBag: () => void;
@@ -52,10 +52,17 @@ export function BagProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Product[]>([]);
   const [isLoadingItems, setIsLoadingItems] = useState(false);
   const [isBagOpen, setIsBagOpen] = useState(false);
+  const [repoVersion, setRepoVersion] = useState(0);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>({
     announcementText: ANNOUNCEMENT_COPY,
     freeDeliveryThresholdKobo: FREE_DELIVERY_THRESHOLD_KOBO,
   });
+
+  useEffect(() => {
+    return repository.subscribe(() => {
+      setRepoVersion((v) => v + 1);
+    });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -89,7 +96,7 @@ export function BagProvider({ children }: { children: ReactNode }) {
         if (!active) return;
         const valid = resolved.filter(
           (item): item is Product =>
-            item !== null && item.status === 'available',
+            item !== null && item.status === 'Available',
         );
         setItems(valid);
 
@@ -106,14 +113,14 @@ export function BagProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [itemIds]);
+  }, [itemIds, repoVersion]);
 
   const openBag = useCallback(() => setIsBagOpen(true), []);
   const closeBag = useCallback(() => setIsBagOpen(false), []);
 
   const addItem = useCallback(
     (product: Product): boolean => {
-      if (product.status !== 'available') {
+      if (product.status !== 'Available') {
         return false;
       }
       setItemIds((prev) => (prev.includes(product.id) ? prev : [...prev, product.id]));
@@ -135,8 +142,8 @@ export function BagProvider({ children }: { children: ReactNode }) {
     [itemIds],
   );
 
-  const totalKobo = useMemo(
-    () => items.reduce((sum, item) => sum + item.priceKobo, 0),
+  const totalNaira = useMemo(
+    () => items.reduce((sum, item) => sum + item.priceNaira, 0),
     [items],
   );
 
@@ -146,7 +153,7 @@ export function BagProvider({ children }: { children: ReactNode }) {
       items,
       isLoadingItems,
       isBagOpen,
-      totalKobo,
+      totalNaira,
       siteSettings,
       openBag,
       closeBag,
@@ -160,7 +167,7 @@ export function BagProvider({ children }: { children: ReactNode }) {
       items,
       isLoadingItems,
       isBagOpen,
-      totalKobo,
+      totalNaira,
       siteSettings,
       openBag,
       closeBag,

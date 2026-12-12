@@ -9,9 +9,9 @@ import {
 import { Link, useParams } from 'react-router-dom';
 import { FadeImage } from '../components/FadeImage';
 import { ProductCard } from '../components/ProductCard';
+import { SlidingText } from '../components/SlidingText';
 import { useBag } from '../context/BagContext';
 import { repository } from '../data/repository';
-import { CONDITION_LABELS } from '../lib/constants';
 import { formatNaira } from '../lib/money';
 import { buildSingleItemWhatsAppUrl } from '../lib/whatsapp';
 import type { Product } from '../types';
@@ -48,6 +48,19 @@ export function ProductPage() {
         if (!active) return;
         setProduct(found);
         if (found) {
+          const hasMeasurements = Boolean(found.measurements?.trim());
+          const hasDetails = Boolean(
+            found.details &&
+              found.details.some((entry) => entry.trim().length > 0),
+          );
+          const hasFabricCare = Boolean(
+            found.fabricCare?.trim() ||
+              found.fabric?.trim() ||
+              found.care?.trim(),
+          );
+          setOpenAccordion(
+            hasMeasurements ? 1 : hasDetails ? 2 : hasFabricCare ? 3 : null,
+          );
           const rel = await repository.getRelatedProducts(found.id, 4);
           if (active) setRelated(rel);
         } else {
@@ -115,12 +128,24 @@ export function ProductPage() {
     );
   }
 
-  const images = product.images;
+  const images =
+    product.images && product.images.length > 0
+      ? product.images
+      : [product.imageUrl];
   const totalImages = images.length;
   const inBag = hasItem(product.id);
-  const isSold = product.status === 'sold';
-  const isReserved = product.status === 'reserved';
+  const isSold = product.status === 'Sold';
+  const isReserved = product.status === 'Reserved';
   const isUnavailable = isSold || isReserved;
+
+  const measurementsText = product.measurements?.trim() ?? '';
+  const cleanDetails = (product.details ?? [])
+    .map((d) => d.trim())
+    .filter((d) => d.length > 0);
+  const fabricCareText = product.fabricCare?.trim() ?? '';
+  const fabricText = product.fabric?.trim() ?? '';
+  const careText = product.care?.trim() ?? '';
+  const hasFabricCare = Boolean(fabricCareText || fabricText || careText);
 
   const prevImage = () =>
     setActiveImage((prev) => (prev === 0 ? totalImages - 1 : prev - 1));
@@ -277,18 +302,23 @@ export function ProductPage() {
             </nav>
 
             <div className="flex items-baseline justify-between gap-4">
-              <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-normal leading-[1.1] tracking-tight text-ink text-left">
+              <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-normal leading-[1.15] text-ink text-left">
                 {product.name}
               </h1>
               <span className="text-xl font-normal tabular-nums text-ink whitespace-nowrap shrink-0">
-                {formatNaira(product.priceKobo)}
+                {formatNaira(product.priceNaira)}
               </span>
             </div>
 
             <div className="mt-4 space-y-1.5 text-xs font-normal text-muted text-left">
-              <p>Fabric: {product.fabric}</p>
-              <p className="text-ink">Size: {product.size} (One of one)</p>
-              <p>Condition: {CONDITION_LABELS[product.condition]}</p>
+              <p>
+                {product.audience} · {product.category}
+              </p>
+              {fabricText && <p>Fabric: {fabricText}</p>}
+              <p className="text-ink">
+                Size: {product.size ?? 'One of one'}
+              </p>
+              <p>Condition: {product.condition}</p>
             </div>
 
             <p className="mt-5 text-sm font-normal leading-[1.5] text-ink text-left">
@@ -357,78 +387,86 @@ export function ProductPage() {
               )}
             </div>
 
-            {/* Unnumbered collapsible accordions */}
-            <div className="mt-8 border-t border-line divide-y divide-line">
-              <div>
-                <button
-                  type="button"
-                  onClick={() => toggleAccordion(1)}
-                  aria-expanded={openAccordion === 1}
-                  className="flex min-h-11 w-full items-center justify-between py-3.5 text-left text-xs font-medium text-ink transition-opacity hover:opacity-70 cursor-pointer"
-                >
-                  <span>Fit &amp; measurements</span>
-                  <ChevronDown
-                    className={`h-4 w-4 text-muted transition-transform duration-150 ${
-                      openAccordion === 1 ? 'rotate-180' : ''
-                    }`}
-                    strokeWidth={1.5}
-                  />
-                </button>
-                {openAccordion === 1 && (
-                  <div className="pb-4 text-xs leading-[1.5] text-muted space-y-1.5 text-left">
-                    <p>{product.measurements}</p>
-                    <p>One-of-one garment measured flat on studio table.</p>
+            {/* Unnumbered collapsible accordions shown only when data is provided */}
+            {(measurementsText || cleanDetails.length > 0 || hasFabricCare) && (
+              <div className="mt-8 border-t border-line divide-y divide-line">
+                {measurementsText && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => toggleAccordion(1)}
+                      aria-expanded={openAccordion === 1}
+                      className="flex min-h-11 w-full items-center justify-between py-3.5 text-left text-xs font-medium text-ink transition-opacity hover:opacity-70 cursor-pointer"
+                    >
+                      <span>Fit &amp; measurements</span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-muted transition-transform duration-150 ${
+                          openAccordion === 1 ? 'rotate-180' : ''
+                        }`}
+                        strokeWidth={1.5}
+                      />
+                    </button>
+                    {openAccordion === 1 && (
+                      <div className="pb-4 text-xs leading-[1.5] text-muted space-y-1.5 text-left whitespace-pre-line">
+                        <p>{measurementsText}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {cleanDetails.length > 0 && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => toggleAccordion(2)}
+                      aria-expanded={openAccordion === 2}
+                      className="flex min-h-11 w-full items-center justify-between py-3.5 text-left text-xs font-medium text-ink transition-opacity hover:opacity-70 cursor-pointer"
+                    >
+                      <span>Details</span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-muted transition-transform duration-150 ${
+                          openAccordion === 2 ? 'rotate-180' : ''
+                        }`}
+                        strokeWidth={1.5}
+                      />
+                    </button>
+                    {openAccordion === 2 && (
+                      <ul className="pb-4 text-xs leading-[1.5] text-muted list-disc pl-4 space-y-1 text-left">
+                        {cleanDetails.map((detail, index) => (
+                          <li key={index}>{detail}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                {hasFabricCare && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => toggleAccordion(3)}
+                      aria-expanded={openAccordion === 3}
+                      className="flex min-h-11 w-full items-center justify-between py-3.5 text-left text-xs font-medium text-ink transition-opacity hover:opacity-70 cursor-pointer"
+                    >
+                      <span>Fabric &amp; care</span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-muted transition-transform duration-150 ${
+                          openAccordion === 3 ? 'rotate-180' : ''
+                        }`}
+                        strokeWidth={1.5}
+                      />
+                    </button>
+                    {openAccordion === 3 && (
+                      <div className="pb-4 text-xs leading-[1.5] text-muted space-y-1.5 text-left whitespace-pre-line">
+                        {fabricCareText && <p>{fabricCareText}</p>}
+                        {fabricText && <p>Fabric: {fabricText}</p>}
+                        {careText && <p>Care: {careText}</p>}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-
-              <div>
-                <button
-                  type="button"
-                  onClick={() => toggleAccordion(2)}
-                  aria-expanded={openAccordion === 2}
-                  className="flex min-h-11 w-full items-center justify-between py-3.5 text-left text-xs font-medium text-ink transition-opacity hover:opacity-70 cursor-pointer"
-                >
-                  <span>Details</span>
-                  <ChevronDown
-                    className={`h-4 w-4 text-muted transition-transform duration-150 ${
-                      openAccordion === 2 ? 'rotate-180' : ''
-                    }`}
-                    strokeWidth={1.5}
-                  />
-                </button>
-                {openAccordion === 2 && (
-                  <ul className="pb-4 text-xs leading-[1.5] text-muted list-disc pl-4 space-y-1 text-left">
-                    {product.details.map((detail, index) => (
-                      <li key={index}>{detail}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  onClick={() => toggleAccordion(3)}
-                  aria-expanded={openAccordion === 3}
-                  className="flex min-h-11 w-full items-center justify-between py-3.5 text-left text-xs font-medium text-ink transition-opacity hover:opacity-70 cursor-pointer"
-                >
-                  <span>Fabric &amp; care</span>
-                  <ChevronDown
-                    className={`h-4 w-4 text-muted transition-transform duration-150 ${
-                      openAccordion === 3 ? 'rotate-180' : ''
-                    }`}
-                    strokeWidth={1.5}
-                  />
-                </button>
-                {openAccordion === 3 && (
-                  <div className="pb-4 text-xs leading-[1.5] text-muted space-y-1.5 text-left">
-                    <p>Fabric: {product.fabric}</p>
-                    <p>Care: {product.care}</p>
-                  </div>
-                )}
-              </div>
-            </div>
+            )}
           </div>
         </div>
       </div>
@@ -466,10 +504,12 @@ export function ProductPage() {
             : 'translate-y-full opacity-0 pointer-events-none'
         }`}
       >
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-ink truncate">{product.name}</p>
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-medium text-ink">
+            <SlidingText text={product.name} />
+          </div>
           <p className="text-xs tabular-nums text-muted">
-            {formatNaira(product.priceKobo)}
+            {formatNaira(product.priceNaira)}
           </p>
         </div>
 

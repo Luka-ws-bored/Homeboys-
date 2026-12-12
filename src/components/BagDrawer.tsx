@@ -2,13 +2,12 @@ import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useBag } from '../context/BagContext';
-import { CONDITION_LABELS } from '../lib/constants';
 import { formatNaira } from '../lib/money';
 import { buildWhatsAppClaimUrl } from '../lib/whatsapp';
 import { FadeImage } from './FadeImage';
 
 export function BagDrawer() {
-  const { items, isBagOpen, closeBag, removeItem, totalKobo } = useBag();
+  const { items, isBagOpen, closeBag, removeItem, totalNaira } = useBag();
   const [isVisible, setIsVisible] = useState(isBagOpen);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -20,7 +19,7 @@ export function BagDrawer() {
 
     const timer = window.setTimeout(() => {
       setIsVisible(false);
-    }, 180);
+    }, 200);
 
     return () => window.clearTimeout(timer);
   }, [isBagOpen]);
@@ -58,13 +57,13 @@ export function BagDrawer() {
         isVisible ? 'visible' : 'invisible pointer-events-none'
       } ${isBagOpen ? 'pointer-events-auto' : 'pointer-events-none'}`}
     >
-      {/* Dimming scrim fades in 200ms, no backdrop blur */}
+      {/* Dimming scrim fades smoothly, no backdrop blur */}
       <div
         onClick={closeBag}
         aria-hidden="true"
         style={{
           transitionProperty: 'opacity',
-          transitionDuration: '200ms',
+          transitionDuration: isBagOpen ? '240ms' : '200ms',
           transitionTimingFunction: isBagOpen
             ? 'var(--ease-enter)'
             : 'var(--ease-leave)',
@@ -74,17 +73,18 @@ export function BagDrawer() {
         }`}
       />
 
-      {/* Bag drawer slides from right in 240ms and closes in 180ms with layered shadow only */}
+      {/* Bag drawer slides with smooth spring easing */}
       <aside
         role="dialog"
         aria-modal="true"
         aria-label="Your shopping bag"
         style={{
           transitionProperty: 'transform',
-          transitionDuration: isBagOpen ? '240ms' : '180ms',
+          transitionDuration: isBagOpen ? '280ms' : '200ms',
           transitionTimingFunction: isBagOpen
-            ? 'var(--ease-enter)'
-            : 'var(--ease-leave)',
+            ? 'var(--ease-spring)'
+            : 'var(--ease-spring-close)',
+          willChange: 'transform',
         }}
         className={`absolute right-0 top-0 flex h-full w-full max-w-md flex-col border-l border-hairline-dark bg-footer-bg text-footer-text shadow-layered ${
           isBagOpen ? 'translate-x-0' : 'translate-x-full'
@@ -129,7 +129,7 @@ export function BagDrawer() {
                     className="w-20 shrink-0 bg-surface-alt"
                   >
                     <FadeImage
-                      src={item.images[0]}
+                      src={item.imageUrl}
                       alt={item.name}
                       aspectClassName="aspect-[3/4]"
                       eager
@@ -145,13 +145,13 @@ export function BagDrawer() {
                         {item.name}
                       </Link>
                       <p className="mt-1 text-xs font-normal text-footer-muted">
-                        Size: {item.size}
+                        Size: {item.size ?? 'One of one'}
                       </p>
                       <p className="mt-0.5 text-xs font-normal text-footer-muted">
-                        Condition: {CONDITION_LABELS[item.condition]}
+                        Condition: {item.condition}
                       </p>
                       <p className="mt-1.5 text-xs font-medium tabular-nums text-footer-text">
-                        {formatNaira(item.priceKobo)}
+                        {formatNaira(item.priceNaira)}
                       </p>
                     </div>
 
@@ -180,7 +180,7 @@ export function BagDrawer() {
               Total
             </span>
             <span className="text-lg font-medium tabular-nums text-footer-text">
-              {formatNaira(totalKobo)}
+              {formatNaira(totalNaira)}
             </span>
           </div>
           <p className="mt-1 text-xs font-normal text-footer-muted text-left">

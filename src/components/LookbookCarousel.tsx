@@ -10,6 +10,7 @@ import { Link } from 'react-router-dom';
 import { formatNaira } from '../lib/money';
 import type { Look, Product } from '../types';
 import { FadeImage } from './FadeImage';
+import { SlidingText } from './SlidingText';
 
 interface LookbookCarouselProps {
   looks: Look[];
@@ -28,9 +29,16 @@ export function LookbookCarousel({
   useEffect(() => {
     looks.forEach((look) => {
       const preload = new window.Image();
-      preload.src = look.image;
+      preload.src = look.lookImageUrl;
     });
   }, [looks]);
+
+  useEffect(() => {
+    setActivePinKey(null);
+    setActiveIndex((prev) =>
+      looks.length === 0 ? 0 : Math.min(prev, looks.length - 1),
+    );
+  }, [looks.length]);
 
   useEffect(() => {
     if (!activePinKey) return;
@@ -56,18 +64,38 @@ export function LookbookCarousel({
     total,
   ).padStart(2, '0')}`;
   const activeLook = looks[safeIndex];
-  const taggedProducts = activeLook.pins
-    .map((pin) => productsById[pin.productId])
+  const taggedProducts = activeLook.taggedProductIds
+    .map((id) => productsById[id])
     .filter((item): item is Product => Boolean(item));
+
+  const resolvedPins = (activeLook.pins ?? [])
+    .map((pin, idx) => {
+      const product = productsById[pin.productId];
+      if (!product) return null;
+      const pinKey = `${activeLook.id}-${pin.productId}-${idx}`;
+      return { pin, product, pinKey };
+    })
+    .filter(
+      (
+        entry,
+      ): entry is {
+        pin: NonNullable<Look['pins']>[number];
+        product: Product;
+        pinKey: string;
+      } => entry !== null,
+    );
+
+  const activePinEntry =
+    resolvedPins.find((entry) => entry.pinKey === activePinKey) ?? null;
 
   const goPrev = () => {
     setActivePinKey(null);
-    setActiveIndex((prev) => (prev === 0 ? total - 1 : prev - 1));
+    setActiveIndex((prev) => (prev - 1 + total) % total);
   };
 
   const goNext = () => {
     setActivePinKey(null);
-    setActiveIndex((prev) => (prev === total - 1 ? 0 : prev + 1));
+    setActiveIndex((prev) => (prev + 1) % total);
   };
 
   const handleTouchStart = (event: TouchEvent) => {
@@ -113,7 +141,7 @@ export function LookbookCarousel({
       className="bg-surface pt-8 pb-14 sm:pt-10 sm:pb-20"
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <h2 className="mb-6 font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-normal leading-[1.1] tracking-tight text-ink text-left">
+        <h2 className="mb-6 font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-normal leading-[1.15] text-ink text-left">
           Shop the look
         </h2>
 
@@ -130,96 +158,141 @@ export function LookbookCarousel({
               aria-label="Lookbook slides"
               className="relative w-full touch-pan-y overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
             >
-              <div key={activeLook.id} className="relative w-full">
-                <FadeImage
-                  key={activeLook.image}
-                  src={activeLook.image}
-                  alt={activeLook.title}
-                  aspectClassName="aspect-[3/4]"
-                  eager
-                />
-
-                {activeLook.pins.map((pin) => {
-                  const product = productsById[pin.productId];
-                  if (!product) return null;
-                  const pinKey = `${activeLook.id}-${pin.productId}`;
-                  const isOpen = activePinKey === pinKey;
-                  const placeAbove = pin.yPercent > 55;
+              <div
+                data-carousel-track
+                style={{
+                  transform: `translate3d(-${safeIndex * 100}%, 0, 0)`,
+                  transitionProperty: 'transform',
+                  transitionDuration: '280ms',
+                  transitionTimingFunction: 'var(--ease-spring)',
+                  willChange: 'transform',
+                }}
+                className="flex w-full"
+              >
+                {looks.map((look, slideIndex) => {
+                  const isActiveSlide = slideIndex === safeIndex;
+                  const slidePins = (look.pins ?? [])
+                    .map((pin, idx) => {
+                      const product = productsById[pin.productId];
+                      if (!product) return null;
+                      return {
+                        pin,
+                        product,
+                        pinKey: `${look.id}-${pin.productId}-${idx}`,
+                      };
+                    })
+                    .filter(
+                      (
+                        entry,
+                      ): entry is {
+                        pin: NonNullable<Look['pins']>[number];
+                        product: Product;
+                        pinKey: string;
+                      } => entry !== null,
+                    );
 
                   return (
-                    <div key={pinKey}>
-                      <div
-                        data-look-pin
-                        style={{
-                          left: `${pin.xPercent}%`,
-                          top: `${pin.yPercent}%`,
-                        }}
-                        className="absolute -translate-x-1/2 -translate-y-1/2 z-10"
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setActivePinKey((prev) =>
-                              prev === pinKey ? null : pinKey,
-                            )
-                          }
-                          aria-expanded={isOpen}
-                          aria-label={`Inspect ${product.name}`}
-                          className="inline-flex h-11 w-11 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer"
-                        >
-                          <span
-                            className={`inline-flex h-6 w-6 items-center justify-center transition-transform duration-150 hover:scale-105 ${
-                              isOpen
-                                ? 'bg-ink text-surface'
-                                : 'bg-surface text-ink shadow-layered'
-                            }`}
-                          >
-                            {isOpen ? (
-                              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            ) : (
-                              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            )}
-                          </span>
-                        </button>
-                      </div>
+                    <div
+                      key={look.id}
+                      aria-hidden={!isActiveSlide}
+                      className="relative w-full basis-full shrink-0"
+                    >
+                      <FadeImage
+                        src={look.lookImageUrl}
+                        alt={look.title}
+                        aspectClassName="aspect-[3/4]"
+                        eager
+                      />
 
-                      {isOpen && (
-                        <Link
-                          data-look-pin
-                          to={`/product/${product.slug}`}
-                          style={{
-                            left: `clamp(16px, calc(${pin.xPercent}% - 110px), calc(100% - 236px))`,
-                            maxWidth: 'calc(100vw - 32px)',
-                            width: '220px',
-                            ...(placeAbove
-                              ? { bottom: `calc(${100 - pin.yPercent}% + 22px)` }
-                              : { top: `calc(${pin.yPercent}% + 22px)` }),
-                          }}
-                          className="card-press absolute z-20 flex items-center gap-3 bg-surface p-2.5 text-left shadow-layered transition-opacity duration-150 hover:bg-surface-alt"
-                        >
-                          <img
-                            src={product.images[0]}
-                            alt={product.name}
-                            referrerPolicy="no-referrer"
-                            className="h-14 w-11 shrink-0 bg-surface-alt object-cover"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="font-[family-name:var(--font-display)] text-xs font-normal leading-snug text-ink line-clamp-2">
-                              {product.name}
-                            </p>
-                            <p className="mt-1 text-xs tabular-nums text-ink">
-                              {formatNaira(product.priceKobo)}
-                            </p>
-                            <span className="mt-0.5 inline-block text-[11px] text-muted underline underline-offset-2">
-                              View piece
-                            </span>
+                      {slidePins.map(({ pin, product, pinKey }) => {
+                        const isOpen = isActiveSlide && activePinKey === pinKey;
+
+                        return (
+                          <div
+                            key={pinKey}
+                            data-look-pin
+                            style={{
+                              left: `${pin.xPercent}%`,
+                              top: `${pin.yPercent}%`,
+                            }}
+                            className="absolute -translate-x-1/2 -translate-y-1/2 z-10"
+                          >
+                            <button
+                              type="button"
+                              tabIndex={isActiveSlide ? 0 : -1}
+                              onClick={() =>
+                                setActivePinKey((prev) =>
+                                  prev === pinKey ? null : pinKey,
+                                )
+                              }
+                              aria-expanded={isOpen}
+                              aria-label={`Inspect ${product.name}`}
+                              className="inline-flex h-11 w-11 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer"
+                            >
+                              <span
+                                className={`inline-flex h-6 w-6 items-center justify-center transition-transform duration-150 hover:scale-105 ${
+                                  isOpen
+                                    ? 'bg-ink text-surface'
+                                    : 'bg-surface text-ink shadow-layered'
+                                }`}
+                              >
+                                {isOpen ? (
+                                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                ) : (
+                                  <Plus
+                                    className="h-3.5 w-3.5"
+                                    strokeWidth={1.75}
+                                  />
+                                )}
+                              </span>
+                            </button>
                           </div>
-                        </Link>
-                      )}
+                        );
+                      })}
                     </div>
                   );
                 })}
               </div>
+
+              {activePinEntry && (
+                <div
+                  data-look-pin
+                  className={`absolute left-3 right-3 sm:right-auto sm:w-72 z-20 flex items-center gap-2 bg-surface p-2 text-left shadow-layered transition-opacity duration-150 ${
+                    activePinEntry.pin.yPercent > 65 ? 'top-3' : 'bottom-3'
+                  }`}
+                >
+                  <Link
+                    to={`/product/${activePinEntry.product.slug}`}
+                    className="card-press flex min-w-0 flex-1 items-center gap-3 p-0.5 hover:opacity-80"
+                  >
+                    <img
+                      src={activePinEntry.product.imageUrl}
+                      alt={activePinEntry.product.name}
+                      referrerPolicy="no-referrer"
+                      className="h-14 w-11 shrink-0 bg-surface-alt object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-[family-name:var(--font-display)] text-xs font-normal leading-snug text-ink">
+                        <SlidingText text={activePinEntry.product.name} />
+                      </div>
+                      <p className="mt-1 text-xs tabular-nums text-ink">
+                        {formatNaira(activePinEntry.product.priceNaira)}
+                      </p>
+                      <span className="mt-0.5 inline-block text-[11px] text-muted underline underline-offset-2">
+                        View piece
+                      </span>
+                    </div>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setActivePinKey(null)}
+                    aria-label={`Close ${activePinEntry.product.name} card`}
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center text-muted transition-colors duration-150 hover:text-ink cursor-pointer"
+                  >
+                    <X className="h-4 w-4" strokeWidth={1.5} />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -252,13 +325,15 @@ export function LookbookCarousel({
               </button>
             </div>
 
-            <div className="mt-6 space-y-2">
+            <div key={activeLook.id} className="animate-look-copy mt-6 space-y-2">
               <h3 className="font-[family-name:var(--font-display)] text-lg font-normal leading-[1.15] text-ink">
                 {activeLook.title}
               </h3>
-              <p className="text-sm font-normal leading-[1.5] text-muted text-left">
-                {activeLook.caption}
-              </p>
+              {activeLook.caption && (
+                <p className="text-sm font-normal leading-[1.5] text-muted text-left">
+                  {activeLook.caption}
+                </p>
+              )}
             </div>
 
             {taggedProducts.length > 0 && (
@@ -276,7 +351,7 @@ export function LookbookCarousel({
                         {piece.name}
                       </span>
                       <span className="text-xs font-normal tabular-nums text-muted whitespace-nowrap shrink-0">
-                        {formatNaira(piece.priceKobo)}
+                        {formatNaira(piece.priceNaira)}
                       </span>
                     </Link>
                   </li>

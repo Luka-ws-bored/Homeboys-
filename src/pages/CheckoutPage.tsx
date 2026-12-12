@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { FadeImage } from '../components/FadeImage';
 import { Wordmark } from '../components/Wordmark';
 import { useBag } from '../context/BagContext';
-import { CONDITION_LABELS } from '../lib/constants';
 import { formatNaira } from '../lib/money';
 import { buildWhatsAppClaimUrl } from '../lib/whatsapp';
 
@@ -12,7 +11,7 @@ export type PaymentGateway = 'paystack' | 'flutterwave';
 const CHECKOUT_STEPS = ['Bag', 'Claim or Pay', 'Confirm'] as const;
 
 export function CheckoutPage() {
-  const { items, totalKobo, removeItem } = useBag();
+  const { items, totalNaira, removeItem } = useBag();
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
@@ -58,7 +57,7 @@ export function CheckoutPage() {
       {/* Single-column checkout ready for WhatsApp claim now & Paystack/Flutterwave later */}
       <div className="mt-10 space-y-10">
         <section aria-label="Order summary">
-          <h1 className="font-[family-name:var(--font-display)] text-2xl font-normal leading-[1.1] tracking-tight text-ink text-left">
+          <h1 className="font-[family-name:var(--font-display)] text-2xl font-normal leading-[1.15] text-ink text-left">
             Checkout ({String(items.length).padStart(2, '0')})
           </h1>
 
@@ -87,7 +86,7 @@ export function CheckoutPage() {
                       className="relative w-14 shrink-0 bg-surface-alt"
                     >
                       <FadeImage
-                        src={item.images[0]}
+                        src={item.imageUrl}
                         alt={item.name}
                         aspectClassName="aspect-[3/4]"
                         eager
@@ -101,10 +100,10 @@ export function CheckoutPage() {
                         {item.name}
                       </Link>
                       <p className="mt-1 text-xs text-muted">
-                        Size: {item.size}
+                        Size: {item.size ?? 'One of one'}
                       </p>
                       <p className="mt-0.5 text-xs text-muted">
-                        Condition: {CONDITION_LABELS[item.condition]}
+                        Condition: {item.condition}
                       </p>
                       <button
                         type="button"
@@ -115,7 +114,7 @@ export function CheckoutPage() {
                       </button>
                     </div>
                     <span className="text-xs font-normal tabular-nums text-ink whitespace-nowrap">
-                      {formatNaira(item.priceKobo)}
+                      {formatNaira(item.priceNaira)}
                     </span>
                   </li>
                 ))}
@@ -125,7 +124,7 @@ export function CheckoutPage() {
                 <div className="flex items-baseline justify-between text-muted">
                   <span>Subtotal</span>
                   <span className="tabular-nums text-ink">
-                    {formatNaira(totalKobo)}
+                    {formatNaira(totalNaira)}
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between text-muted">
@@ -134,7 +133,7 @@ export function CheckoutPage() {
                 </div>
                 <div className="flex items-baseline justify-between pt-3 border-t border-line text-sm font-medium text-ink">
                   <span>Total</span>
-                  <span className="tabular-nums">{formatNaira(totalKobo)}</span>
+                  <span className="tabular-nums">{formatNaira(totalNaira)}</span>
                 </div>
               </div>
 
@@ -155,7 +154,7 @@ export function CheckoutPage() {
                       rel="noopener noreferrer"
                       className="btn-press inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85"
                     >
-                      Claim via WhatsApp ({formatNaira(totalKobo)})
+                      Claim via WhatsApp ({formatNaira(totalNaira)})
                     </a>
                   </div>
                 </div>

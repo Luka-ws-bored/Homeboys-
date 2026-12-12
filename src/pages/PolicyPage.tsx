@@ -23,7 +23,7 @@ export function PolicyPage({ title }: PolicyPageProps) {
         </ol>
       </nav>
 
-      <h1 className="font-[family-name:var(--font-display)] text-3xl sm:text-4xl font-normal leading-[1.1] tracking-tight text-ink text-left">
+      <h1 className="font-[family-name:var(--font-display)] text-3xl sm:text-4xl font-normal leading-[1.15] text-ink text-left">
         {title}
       </h1>
 

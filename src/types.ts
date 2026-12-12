@@ -1,36 +1,39 @@
-export type Condition = 'mint' | 'gently_worn' | 'distressed';
+export type Condition = 'Mint' | 'Gently Worn' | 'Distressed';
 
-export type Gender = 'woman' | 'man' | 'unisex';
-
-export type ProductStatus = 'available' | 'reserved' | 'sold';
+export type Audience = 'Guys' | 'Babes';
 
 export type ProductCategory =
   | 'Outerwear'
-  | 'Shirts'
-  | 'Trousers'
-  | 'Knitwear'
-  | 'Skirts'
-  | 'Tees'
+  | 'Tops'
+  | 'Pants / Bottoms'
   | 'Accessories';
+
+export type ProductStatus = 'Available' | 'Reserved' | 'Sold';
 
 export interface Product {
   id: string;
   slug: string;
   name: string;
-  priceKobo: number;
-  size: string;
-  condition: Condition;
-  fabric: string;
-  measurements: string;
-  details: string[];
-  care: string;
   description: string;
+  priceNaira: number;
+  condition: Condition;
+  audience: Audience;
   category: ProductCategory;
-  gender: Gender;
-  images: string[];
   status: ProductStatus;
-  isNew: boolean;
-  createdAt: string;
+  imageUrl: string;
+
+  // Optional archive metadata for curated studio pieces
+  images?: string[];
+  size?: string;
+  fabric?: string;
+  measurements?: string;
+  details?: string[];
+  care?: string;
+  fabricCare?: string;
+  isUnisex?: boolean;
+  isNew?: boolean;
+  featuredOnHome?: boolean;
+  createdAt?: string;
 }
 
 export interface Pin {
@@ -39,13 +42,18 @@ export interface Pin {
   yPercent: number;
 }
 
-export interface Look {
+export interface LookbookEntry {
   id: string;
   title: string;
-  caption: string;
-  image: string;
-  pins: Pin[];
+  lookImageUrl: string;
+  taggedProductIds: string[];
+
+  // Optional editorial copy & hotspot coordinates
+  caption?: string;
+  pins?: Pin[];
 }
+
+export type Look = LookbookEntry;
 
 export interface SiteSettings {
   announcementText: string;
@@ -54,8 +62,11 @@ export interface SiteSettings {
 
 export type SortOption = 'newest' | 'price_asc' | 'price_desc';
 
+export type Gender = 'woman' | 'man' | 'unisex';
+
 export interface ProductFilters {
   category?: string;
+  audience?: Audience;
   gender?: Gender;
   condition?: Condition;
   size?: string;
@@ -63,4 +74,28 @@ export interface ProductFilters {
   onlyNew?: boolean;
   search?: string;
   sort?: SortOption;
+}
+
+export interface NewProductInput {
+  name: string;
+  description: string;
+  priceNaira: number;
+  condition: Condition;
+  audience: Audience;
+  category: ProductCategory;
+  status: ProductStatus;
+  imageUrl: string;
+  featuredOnHome?: boolean;
+  measurements?: string;
+  details?: string[];
+  fabric?: string;
+  care?: string;
+  fabricCare?: string;
+}
+
+export interface NewLookbookEntryInput {
+  title: string;
+  lookImageUrl: string;
+  taggedProductIds: string[];
+  pins?: Pin[];
 }

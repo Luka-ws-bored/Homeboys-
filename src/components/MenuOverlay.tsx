@@ -218,7 +218,7 @@ export function MenuOverlay({
                 <Link
                   to={item.to}
                   onClick={onClose}
-                  className="inline-flex min-h-11 items-center font-[family-name:var(--font-display)] text-3xl sm:text-5xl font-normal tracking-tight text-ink transition-opacity duration-150 hover:opacity-65 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
+                  className="inline-flex min-h-11 items-center font-[family-name:var(--font-display)] text-3xl sm:text-5xl font-normal leading-[1.15] text-ink transition-opacity duration-150 hover:opacity-65 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
                 >
                   {item.label}
                 </Link>
@@ -235,7 +235,7 @@ export function MenuOverlay({
                       setExpandedGender((prev) => (prev === key ? null : key))
                     }
                     aria-expanded={isExpanded}
-                    className="inline-flex min-h-11 items-center gap-3 font-[family-name:var(--font-display)] text-3xl sm:text-5xl font-normal tracking-tight text-ink transition-opacity duration-150 hover:opacity-65 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink cursor-pointer"
+                    className="inline-flex min-h-11 items-center gap-3 font-[family-name:var(--font-display)] text-3xl sm:text-5xl font-normal leading-[1.15] text-ink transition-opacity duration-150 hover:opacity-65 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink cursor-pointer"
                   >
                     <span>{label}</span>
                     <ChevronDown
@@ -271,7 +271,7 @@ export function MenuOverlay({
                 <button
                   type="button"
                   onClick={() => setSearchOpen(true)}
-                  className="inline-flex min-h-11 items-center gap-3 font-[family-name:var(--font-display)] text-3xl sm:text-5xl font-normal tracking-tight text-ink transition-opacity duration-150 hover:opacity-65 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink cursor-pointer"
+                  className="inline-flex min-h-11 items-center gap-3 font-[family-name:var(--font-display)] text-3xl sm:text-5xl font-normal leading-[1.15] text-ink transition-opacity duration-150 hover:opacity-65 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink cursor-pointer"
                 >
                   <Search
                     className="h-6 w-6 sm:h-7 sm:w-7 text-muted"

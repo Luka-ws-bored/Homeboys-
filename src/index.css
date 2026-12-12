@@ -28,6 +28,8 @@
 :root {
   --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-leave: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.22, 1.08, 0.36, 1);
+  --ease-spring-close: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 @layer base {
@@ -41,7 +43,9 @@
   }
 
   h1, h2, h3, h4 {
-    line-height: 1.1;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    word-spacing: 0.04em;
   }
 
   button:not(:disabled),
@@ -62,7 +66,7 @@
       scroll-behavior: auto;
     }
 
-    *,
+    *:not([data-carousel-track]),
     *::before,
     *::after {
       animation-duration: 0.01ms !important;
@@ -70,6 +74,10 @@
       transition-property: opacity !important;
       transition-duration: 120ms !important;
       transform: none !important;
+    }
+
+    [data-carousel-track] {
+      transition-duration: 0.01ms !important;
     }
   }
 }
@@ -112,4 +120,55 @@
 /* Always show hero item caption clearly across touch and pointer devices */
 .hero-caption {
   opacity: 1;
+}
+
+/* Spring entrance for active lookbook details alongside slide transition */
+@keyframes look-copy-spring {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-look-copy {
+  animation: look-copy-spring 260ms var(--ease-spring) both;
+}
+
+/* Smooth horizontal glide for overflowing mobile garment titles/descriptions */
+@keyframes text-slide-loop {
+  0%,
+  18% {
+    transform: translateX(0);
+  }
+  88%,
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.sliding-text-track {
+  animation: text-slide-loop 10s ease-in-out infinite;
+  will-change: transform;
+}
+
+.sliding-text-track:hover,
+.sliding-text-track:focus-within {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sliding-text-track {
+    animation: none !important;
+    transform: none !important;
+    width: auto !important;
+    white-space: normal !important;
+  }
+
+  .sliding-text-track [data-sliding-clone] {
+    display: none !important;
+  }
 }

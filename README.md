@@ -15,7 +15,7 @@ npm run dev
 npm run build
 ```
 
-The static bundle is generated in `dist/`. `public/_redirects` configures SPA routing (`/* /index.html 200`) for Cloudflare Pages.
+The static bundle is generated in `dist/`. Cloudflare static hosting serves `index.html` as the SPA fallback automatically when no `404.html` is present (no wildcard `_redirects` rule needed).
 
 ## Data Layer & Future Supabase Swap
 
