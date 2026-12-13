@@ -15,6 +15,14 @@ export interface ServerEnv {
   APP_URL?: string;
 }
 
+interface WishlistRequestBody {
+  wishlist_id?: unknown;
+  product_id?: unknown;
+  saved?: unknown;
+  email?: unknown;
+  instagram?: unknown;
+}
+
 export interface SafeOrderItem {
   product_id: string;
   slug: string;
@@ -89,6 +97,232 @@ function jsonResponse(body: unknown, status = 200): Response {
       'Cache-Control': 'no-store',
     },
   });
+}
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+async function parseWishlistBody(
+  request: Request,
+): Promise<
+  | { ok: true; wishlistId: string; productId: string; body: WishlistRequestBody }
+  | { ok: false; response: Response }
+> {
+  let value: unknown;
+  try {
+    value = await request.json();
+  } catch {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'Invalid JSON request body.' }, 400),
+    };
+  }
+
+  if (!isRecord(value)) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'A JSON object is required.' }, 400),
+    };
+  }
+  const body = value as WishlistRequestBody;
+  const wishlistId =
+    typeof body.wishlist_id === 'string' ? body.wishlist_id.trim() : '';
+  const productId =
+    typeof body.product_id === 'string' ? body.product_id.trim() : '';
+  if (!UUID_PATTERN.test(wishlistId) || !UUID_PATTERN.test(productId)) {
+    return {
+      ok: false,
+      response: jsonResponse(
+        { error: 'wishlist_id and product_id must be valid UUIDs.' },
+        400,
+      ),
+    };
+  }
+  return { ok: true, wishlistId, productId, body };
+}
+
+function getWishlistSupabaseConfig(env: ServerEnv) {
+  const config = getSupabaseConfig(env);
+  return config
+    ? { ok: true as const, config }
+    : {
+        ok: false as const,
+        response: jsonResponse(
+          {
+            error:
+              'Wishlist API configuration is incomplete. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.',
+          },
+          500,
+        ),
+      };
+}
+
+async function handleWishlistItem(
+  request: Request,
+  env: ServerEnv,
+): Promise<Response> {
+  const parsed = await parseWishlistBody(request);
+  if (!parsed.ok) return parsed.response;
+  if (typeof parsed.body.saved !== 'boolean') {
+    return jsonResponse({ error: 'saved must be a boolean.' }, 400);
+  }
+
+  const configResult = getWishlistSupabaseConfig(env);
+  if (!configResult.ok) return configResult.response;
+  const { config } = configResult;
+  const query = `wishlist_items?wishlist_id=eq.${parsed.wishlistId}&product_id=eq.${parsed.productId}`;
+  const result = parsed.body.saved
+    ? await supabaseRestFetch(
+        config,
+        'wishlist_items?on_conflict=wishlist_id,product_id',
+        {
+          method: 'POST',
+          headers: {
+            Prefer: 'resolution=ignore-duplicates,return=minimal',
+          },
+          body: JSON.stringify({
+            wishlist_id: parsed.wishlistId,
+            product_id: parsed.productId,
+          }),
+        },
+      )
+    : await supabaseRestFetch(config, query, { method: 'DELETE' });
+
+  if (!result.ok) {
+    return jsonResponse({ error: 'Could not update wishlist membership.' }, 502);
+  }
+  return jsonResponse({
+    wishlist_id: parsed.wishlistId,
+    product_id: parsed.productId,
+    saved: parsed.body.saved,
+  });
+}
+
+async function handleWishlistAlert(
+  request: Request,
+  env: ServerEnv,
+): Promise<Response> {
+  const parsed = await parseWishlistBody(request);
+  if (!parsed.ok) return parsed.response;
+
+  const email =
+    typeof parsed.body.email === 'string'
+      ? parsed.body.email.trim().toLowerCase()
+      : '';
+  const rawInstagram =
+    typeof parsed.body.instagram === 'string'
+      ? parsed.body.instagram.trim().replace(/^@/, '')
+      : '';
+  const instagram = rawInstagram.toLowerCase();
+  if (!email && !instagram) {
+    return jsonResponse(
+      { error: 'Provide an email address, an Instagram handle, or both.' },
+      400,
+    );
+  }
+  if (
+    (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) ||
+    (instagram && !/^[a-z0-9._]{1,30}$/.test(instagram))
+  ) {
+    return jsonResponse(
+      { error: 'Provide a valid email address and/or Instagram handle.' },
+      400,
+    );
+  }
+
+  const configResult = getWishlistSupabaseConfig(env);
+  if (!configResult.ok) return configResult.response;
+  const result = await supabaseRestFetch(
+    configResult.config,
+    'rpc/register_wishlist_alert',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_wishlist_id: parsed.wishlistId,
+        p_product_id: parsed.productId,
+        p_email: email || null,
+        p_instagram: instagram || null,
+      }),
+    },
+  );
+  if (!result.ok) {
+    const text = (await result.text()).toLowerCase();
+    if (text.includes('not wishlisted')) {
+      return jsonResponse(
+        { error: 'Save this garment to your wishlist before registering an alert.' },
+        409,
+      );
+    }
+    return jsonResponse({ error: 'Could not register wishlist alert.' }, 502);
+  }
+  return jsonResponse({
+    wishlist_id: parsed.wishlistId,
+    product_id: parsed.productId,
+    email: email || null,
+    instagram: instagram || null,
+    registered: true,
+  });
+}
+
+async function handleWishlistContest(
+  request: Request,
+  env: ServerEnv,
+): Promise<Response> {
+  const parsed = await parseWishlistBody(request);
+  if (!parsed.ok) return parsed.response;
+  const configResult = getWishlistSupabaseConfig(env);
+  if (!configResult.ok) return configResult.response;
+  const result = await supabaseRestFetch(
+    configResult.config,
+    'rpc/start_wishlist_contest',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_wishlist_id: parsed.wishlistId,
+        p_product_id: parsed.productId,
+      }),
+    },
+  );
+  if (!result.ok) {
+    const text = (await result.text()).toLowerCase();
+    if (text.includes('not wishlisted')) {
+      return jsonResponse(
+        { error: 'You can only contest a garment saved to your wishlist.' },
+        409,
+      );
+    }
+    if (text.includes('sold')) {
+      return jsonResponse({ error: 'This garment has already been sold.' }, 409);
+    }
+    return jsonResponse({ error: 'Could not start the garment contest.' }, 502);
+  }
+  return jsonResponse({ contest: await result.json() });
+}
+
+async function handleWishlistNotifications(
+  request: Request,
+  env: ServerEnv,
+): Promise<Response> {
+  const wishlistId =
+    new URL(request.url).searchParams.get('wishlist_id')?.trim() ?? '';
+  if (!UUID_PATTERN.test(wishlistId)) {
+    return jsonResponse({ error: 'wishlist_id must be a valid UUID.' }, 400);
+  }
+  const configResult = getWishlistSupabaseConfig(env);
+  if (!configResult.ok) return configResult.response;
+  const result = await supabaseRestFetch(
+    configResult.config,
+    `wishlist_notifications?select=id,product_id,event_type,message,created_at,seen_at&wishlist_id=eq.${wishlistId}&order=created_at.desc&limit=100`,
+    { method: 'GET' },
+  );
+  if (!result.ok) {
+    return jsonResponse({ error: 'Could not retrieve wishlist notifications.' }, 502);
+  }
+  return jsonResponse({ notifications: await result.json() });
 }
 
 function getSupabaseConfig(env: ServerEnv): {
@@ -1110,6 +1344,22 @@ export async function handleApiRequest(
 
   if (method === 'POST' && pathname === '/api/checkout/init') {
     return handleCheckoutInit(request, env);
+  }
+
+  if (method === 'POST' && pathname === '/api/wishlist/items') {
+    return handleWishlistItem(request, env);
+  }
+
+  if (method === 'POST' && pathname === '/api/wishlist/alerts') {
+    return handleWishlistAlert(request, env);
+  }
+
+  if (method === 'POST' && pathname === '/api/wishlist/contests') {
+    return handleWishlistContest(request, env);
+  }
+
+  if (method === 'GET' && pathname === '/api/wishlist/notifications') {
+    return handleWishlistNotifications(request, env);
   }
 
   if (
