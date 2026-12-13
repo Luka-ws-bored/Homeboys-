@@ -104,3 +104,32 @@ export interface NewLookbookEntryInput {
   taggedProductIds: string[];
   pins?: Pin[];
 }
+
+export interface WishlistAlertContact {
+  email: string | null;
+  instagram: string | null;
+  registered: boolean;
+  updatedAt?: string;
+}
+
+export interface WishlistContest {
+  id: string;
+  productId: string;
+  startedAt: string;
+  expiresAt: string;
+  windowMinutes: number;
+  alreadyActive: boolean;
+  startedBySelf: boolean;
+}
+
+export type WishlistNotificationEventType = 'contest_started' | 'sold';
+
+export interface WishlistNotification {
+  id: string;
+  productId: string;
+  eventType: WishlistNotificationEventType;
+  message: string;
+  createdAt: string;
+  seenAt: string | null;
+}
+

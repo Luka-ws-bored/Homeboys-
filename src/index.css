@@ -219,6 +219,35 @@
   animation: panel-enter 180ms var(--ease-enter) both;
 }
 
+/* Subtle fade-in and scale entrance for condition badges, sold tags, and filter chips */
+@keyframes badge-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-badge-enter {
+  animation: badge-enter 220ms var(--ease-enter) both;
+}
+
+@keyframes overlay-fade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.animate-overlay-fade {
+  animation: overlay-fade 180ms var(--ease-enter) both;
+}
+
 /* Smooth horizontal glide for overflowing mobile garment titles/descriptions */
 @keyframes text-slide-loop {
   0%,

@@ -279,7 +279,9 @@ export function LookbookCarousel({
                         {formatNaira(activePinEntry.product.priceNaira)}
                       </p>
                       <span className="mt-0.5 inline-block text-[11px] text-muted underline underline-offset-2">
-                        View piece
+                        {activePinEntry.product.status === 'Sold'
+                          ? 'Sold — View archive'
+                          : 'View piece'}
                       </span>
                     </div>
                   </Link>

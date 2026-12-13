@@ -28,9 +28,14 @@ const CONDITION_QUICK_LINKS = [
 
 export function Header({ onOpenMenu, onOpenSearch }: HeaderProps) {
   const { items, openBag } = useBag();
-  const { items: wishlistItems, openWishlist } = useWishlist();
+  const {
+    items: wishlistItems,
+    unreadNotifications,
+    openWishlist,
+  } = useWishlist();
   const paddedCount = String(items.length).padStart(2, '0');
   const paddedWishlistCount = String(wishlistItems.length).padStart(2, '0');
+  const hasUnreadWishlistAlerts = unreadNotifications.length > 0;
   const prevCountRef = useRef(items.length);
   const prevWishlistCountRef = useRef(wishlistItems.length);
   const [bumpKey, setBumpKey] = useState(0);
@@ -222,7 +227,11 @@ export function Header({ onOpenMenu, onOpenSearch }: HeaderProps) {
           <button
             type="button"
             onClick={openWishlist}
-            aria-label={`Open wishlist, ${wishlistItems.length} saved items`}
+            aria-label={`Open wishlist, ${wishlistItems.length} saved items${
+              hasUnreadWishlistAlerts
+                ? `, ${unreadNotifications.length} new alerts`
+                : ''
+            }`}
             className="inline-flex min-h-11 min-w-11 items-center justify-end gap-1 px-1.5 text-[11px] font-medium uppercase tracking-[0.04em] sm:tracking-[0.08em] lg:tracking-[0.12em] tabular-nums text-ink whitespace-nowrap shrink-0 transition-opacity duration-150 hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer"
           >
             <span
@@ -235,13 +244,25 @@ export function Header({ onOpenMenu, onOpenSearch }: HeaderProps) {
             >
               <Heart
                 className={`h-3.5 w-3.5 shrink-0 ${
-                  wishlistItems.length > 0 ? 'fill-ink text-ink' : 'text-ink'
+                  wishlistItems.length > 0 || hasUnreadWishlistAlerts
+                    ? 'fill-ink text-ink'
+                    : 'text-ink'
                 }`}
                 strokeWidth={1.5}
                 aria-hidden="true"
               />
-              <span className="sm:hidden">({paddedWishlistCount})</span>
-              <span className="hidden sm:inline">
+              <span
+                className={`sm:hidden ${
+                  hasUnreadWishlistAlerts ? 'underline underline-offset-4' : ''
+                }`}
+              >
+                ({paddedWishlistCount})
+              </span>
+              <span
+                className={`hidden sm:inline ${
+                  hasUnreadWishlistAlerts ? 'underline underline-offset-4' : ''
+                }`}
+              >
                 WISHLIST ({paddedWishlistCount})
               </span>
             </span>

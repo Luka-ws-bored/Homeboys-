@@ -1,4 +1,10 @@
-import { ChevronDown, ChevronLeft, ChevronRight, Heart } from 'lucide-react';
+import {
+  Bell,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Heart,
+} from 'lucide-react';
 import {
   useEffect,
   useRef,
@@ -10,8 +16,12 @@ import { Link, useParams } from 'react-router-dom';
 import { FadeImage } from '../components/FadeImage';
 import { ProductCard } from '../components/ProductCard';
 import { SlidingText } from '../components/SlidingText';
+import { WishlistAlertForm } from '../components/WishlistAlertForm';
 import { useBag } from '../context/BagContext';
-import { useWishlist } from '../context/WishlistContext';
+import {
+  formatContestCountdown,
+  useWishlist,
+} from '../context/WishlistContext';
 import { repository } from '../data/repository';
 import { formatNaira } from '../lib/money';
 import { buildSingleItemWhatsAppUrl } from '../lib/whatsapp';
@@ -24,6 +34,10 @@ export function ProductPage() {
     hasItem: hasWishlistItem,
     toggleItem: toggleWishlistItem,
     openWishlist,
+    alertsByProductId,
+    startContest,
+    refreshNotifications,
+    getContestState,
   } = useWishlist();
 
   const [product, setProduct] = useState<Product | null>(null);
@@ -34,6 +48,9 @@ export function ProductPage() {
   const [activeImage, setActiveImage] = useState(0);
   const [openAccordion, setOpenAccordion] = useState<number | null>(1);
   const [showStickyBar, setShowStickyBar] = useState(false);
+  const [showAlertForm, setShowAlertForm] = useState(false);
+  const [contestPending, setContestPending] = useState(false);
+  const [contestError, setContestError] = useState<string | null>(null);
 
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const mainActionRef = useRef<HTMLDivElement>(null);
@@ -51,6 +68,9 @@ export function ProductPage() {
     setActiveImage(0);
     setOpenAccordion(1);
     setShowStickyBar(false);
+    setShowAlertForm(false);
+    setContestError(null);
+    void refreshNotifications();
 
     if (!slug) {
       setLoading(false);
@@ -183,6 +203,36 @@ export function ProductPage() {
   const isSold = product.status === 'Sold';
   const isReserved = product.status === 'Reserved';
   const isUnavailable = isSold || isReserved;
+  const savedAlert = alertsByProductId[product.id];
+  const alertSummary = savedAlert?.registered
+    ? [
+        savedAlert.email ?? '',
+        savedAlert.instagram ? `@${savedAlert.instagram}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+  const contestState = getContestState(product.id, product.status);
+
+  const handleToggleWishlist = () => {
+    const saved = toggleWishlistItem(product);
+    setContestError(null);
+    if (saved && !savedAlert?.registered) {
+      setShowAlertForm(true);
+    } else if (!saved) {
+      setShowAlertForm(false);
+    }
+  };
+
+  const handleContestClick = async () => {
+    setContestError(null);
+    setContestPending(true);
+    const result = await startContest(product);
+    setContestPending(false);
+    if (!result.ok) {
+      setContestError(result.error);
+    }
+  };
 
   const measurementsText = product.measurements?.trim() ?? '';
   const cleanDetails = (product.details ?? [])
@@ -374,22 +424,30 @@ export function ProductPage() {
             <div ref={mainActionRef} className="mt-6 space-y-3">
               {isUnavailable ? (
                 <>
-                  <button
-                    type="button"
-                    disabled
-                    className="inline-flex min-h-12 w-full items-center justify-center bg-surface-alt px-6 py-3 text-sm font-medium uppercase tracking-[0.16em] text-muted cursor-not-allowed"
-                  >
-                    {isReserved ? 'RESERVED' : 'SOLD'}
-                  </button>
-                  {isReserved && (
-                    <a
-                      href={buildSingleItemWhatsAppUrl(product)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-press inline-flex min-h-12 w-full items-center justify-center border border-line bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-80"
+                  {isSold ? (
+                    <div
+                      role="status"
+                      className="inline-flex min-h-12 w-full items-center justify-center border border-line bg-surface-alt px-6 py-3 text-sm font-medium uppercase tracking-[0.16em] text-ink"
                     >
-                      Inquire via WhatsApp
-                    </a>
+                      Sold
+                    </div>
+                  ) : (
+                    <>
+                      <div
+                        role="status"
+                        className="inline-flex min-h-12 w-full items-center justify-center bg-surface-alt px-6 py-3 text-sm font-medium uppercase tracking-[0.16em] text-muted"
+                      >
+                        Reserved
+                      </div>
+                      <a
+                        href={buildSingleItemWhatsAppUrl(product)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-press inline-flex min-h-12 w-full items-center justify-center border border-line bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-80"
+                      >
+                        Inquire via WhatsApp
+                      </a>
+                    </>
                   )}
                 </>
               ) : (
@@ -432,35 +490,145 @@ export function ProductPage() {
                 </>
               )}
 
-              <div className="flex items-center gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => toggleWishlistItem(product)}
-                  aria-pressed={inWishlist}
-                  className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 border px-4 py-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer ${
-                    inWishlist
-                      ? 'border-ink bg-surface-alt text-ink'
-                      : 'border-line bg-surface text-ink hover:border-ink'
-                  }`}
-                >
-                  <Heart
-                    className={`h-3.5 w-3.5 ${inWishlist ? 'fill-ink text-ink' : 'text-ink'}`}
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
-                  <span>{inWishlist ? 'Saved to wishlist' : 'Save for later'}</span>
-                </button>
+              {(!isSold || inWishlist) && (
+                <div className="space-y-3 pt-1">
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleToggleWishlist}
+                      aria-pressed={inWishlist}
+                      className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 border px-4 py-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer ${
+                        inWishlist
+                          ? 'border-ink bg-surface-alt text-ink'
+                          : 'border-line bg-surface text-ink hover:border-ink'
+                      }`}
+                    >
+                      <Heart
+                        className={`h-3.5 w-3.5 ${inWishlist ? 'fill-ink text-ink' : 'text-ink'}`}
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {inWishlist
+                          ? isSold
+                            ? 'Saved to wishlist — Sold'
+                            : 'Saved to wishlist'
+                          : 'Save for later'}
+                      </span>
+                    </button>
 
-                {inWishlist && (
-                  <button
-                    type="button"
-                    onClick={openWishlist}
-                    className="animate-panel-enter inline-flex min-h-11 shrink-0 items-center justify-center border border-line bg-surface px-4 py-2.5 text-xs font-normal text-ink transition-opacity duration-150 hover:opacity-75 cursor-pointer"
-                  >
-                    View wishlist
-                  </button>
-                )}
-              </div>
+                    {inWishlist && (
+                      <button
+                        type="button"
+                        onClick={openWishlist}
+                        className="animate-panel-enter inline-flex min-h-11 shrink-0 items-center justify-center border border-line bg-surface px-4 py-2.5 text-xs font-normal text-ink transition-opacity duration-150 hover:opacity-75 cursor-pointer"
+                      >
+                        View wishlist
+                      </button>
+                    )}
+                  </div>
+
+                  {!isSold && !inWishlist && (
+                    <p className="text-[11px] leading-[1.45] text-muted text-left">
+                      Save to your wishlist to set email/Instagram alerts or
+                      contest this piece.
+                    </p>
+                  )}
+
+                  {!isSold && inWishlist && (
+                    <div className="animate-panel-enter space-y-2.5">
+                      {contestState.kind === 'contested_by_other' && (
+                        <div className="border border-ink bg-surface-alt p-3 text-left">
+                          <p className="text-xs font-medium text-ink">
+                            Another buyer initiated a contest ·{' '}
+                            <span className="tabular-nums">
+                              {formatContestCountdown(contestState.remainingMs)}
+                            </span>{' '}
+                            left
+                          </p>
+                          <p className="mt-1 text-[11px] leading-[1.45] text-muted">
+                            This wishlisted piece is currently being bid on. Add
+                            to bag or inquire before the 30-minute window ends.
+                          </p>
+                        </div>
+                      )}
+
+                      {contestState.kind === 'contested_by_self' && (
+                        <div className="border border-line bg-surface-alt p-3 text-left">
+                          <p className="text-xs font-medium text-ink">
+                            30-minute contest active ·{' '}
+                            <span className="tabular-nums">
+                              {formatContestCountdown(contestState.remainingMs)}
+                            </span>{' '}
+                            left
+                          </p>
+                          <p className="mt-1 text-[11px] leading-[1.45] text-muted">
+                            Other shoppers who wishlisted this piece have been
+                            notified.
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {contestState.kind === 'none' && (
+                          <button
+                            type="button"
+                            disabled={contestPending}
+                            onClick={() => void handleContestClick()}
+                            className="inline-flex min-h-11 items-center justify-center border border-line bg-surface px-4 py-2 text-xs font-medium text-ink transition-colors duration-150 hover:border-ink disabled:opacity-50 cursor-pointer"
+                          >
+                            {contestPending
+                              ? 'Starting contest...'
+                              : 'Contest piece (30m)'}
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setShowAlertForm((prev) => !prev)}
+                          className="inline-flex min-h-11 items-center gap-1.5 border border-line bg-surface px-4 py-2 text-xs font-normal text-ink transition-colors duration-150 hover:border-ink cursor-pointer"
+                        >
+                          <Bell
+                            className="h-3.5 w-3.5"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {showAlertForm
+                              ? 'Hide alert form'
+                              : alertSummary
+                                ? 'Edit alert'
+                                : 'Get alerts'}
+                          </span>
+                        </button>
+                      </div>
+
+                      {alertSummary && !showAlertForm && (
+                        <p className="text-[11px] text-muted text-left">
+                          Alert active: {alertSummary}
+                        </p>
+                      )}
+
+                      {contestError && (
+                        <p
+                          role="alert"
+                          className="text-[11px] leading-[1.4] text-ink text-left"
+                        >
+                          {contestError}
+                        </p>
+                      )}
+
+                      {showAlertForm && (
+                        <WishlistAlertForm
+                          productId={product.id}
+                          onSaved={() => setShowAlertForm(false)}
+                          onCancel={() => setShowAlertForm(false)}
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Unnumbered collapsible accordions shown only when data is provided */}
@@ -590,13 +758,9 @@ export function ProductPage() {
         </div>
 
         {isUnavailable ? (
-          <button
-            type="button"
-            disabled
-            className="inline-flex h-11 shrink-0 items-center justify-center bg-surface-alt px-5 text-xs font-medium uppercase tracking-[0.14em] text-muted cursor-not-allowed"
-          >
-            {isReserved ? 'RESERVED' : 'SOLD'}
-          </button>
+          <span className="inline-flex h-11 shrink-0 items-center justify-center bg-surface-alt px-5 text-xs font-medium uppercase tracking-[0.14em] text-muted">
+            {isReserved ? 'Reserved' : 'Sold'}
+          </span>
         ) : inBag ? (
           <button
             type="button"

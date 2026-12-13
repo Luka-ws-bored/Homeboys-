@@ -307,6 +307,8 @@ export function CollectionPage() {
     !onlyAvailable &&
     !searchQuery;
 
+  const filterTransitionKey = `${routeCategory ?? 'all'}|${selectedCategory}|${selectedCondition}|${selectedSize}|${onlyAvailable}|${onlyNew}|${searchQuery}|${sort}`;
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-12">
       {/* Header & editorial intro */}
@@ -591,7 +593,7 @@ export function CollectionPage() {
               type="button"
               onClick={chip.onRemove}
               aria-label={`Remove filter ${chip.label}`}
-              className="inline-flex min-h-11 items-center gap-2 border border-line bg-surface-alt px-3.5 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-75 cursor-pointer"
+              className="animate-badge-enter inline-flex min-h-11 items-center gap-2 border border-line bg-surface-alt px-3.5 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-75 cursor-pointer"
             >
               <span>{chip.label}</span>
               <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -658,7 +660,11 @@ export function CollectionPage() {
         ) : (
           <div className="grid grid-cols-2 gap-x-4 gap-y-10 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-6">
             {products.map((product) => (
-              <ProductCard key={product.id} product={product} />
+              <ProductCard
+                key={product.id}
+                product={product}
+                transitionKey={filterTransitionKey}
+              />
             ))}
           </div>
         )}
