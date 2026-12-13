@@ -1,9 +1,17 @@
 export interface ServerEnv {
   Test_secret_key?: string;
+  TEST_SECRET_KEY?: string;
+  PAYSTACK_SECRET_KEY?: string;
+  PAYSTACK_TEST_SECRET_KEY?: string;
   Webhook_signing_secret?: string;
+  WEBHOOK_SIGNING_SECRET?: string;
+  PAYSTACK_WEBHOOK_SECRET?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  SUPABASE_SECRET_KEY?: string;
+  SERVICE_ROLE_KEY?: string;
   SUPABASE_URL?: string;
   VITE_SUPABASE_URL?: string;
+  PUBLIC_SUPABASE_URL?: string;
   APP_URL?: string;
 }
 
@@ -87,10 +95,20 @@ function getSupabaseConfig(env: ServerEnv): {
   supabaseUrl: string;
   serviceRoleKey: string;
 } | null {
-  const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '')
+  const supabaseUrl = (
+    env.SUPABASE_URL ||
+    env.VITE_SUPABASE_URL ||
+    env.PUBLIC_SUPABASE_URL ||
+    ''
+  )
     .trim()
     .replace(/\/+$/, '');
-  const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const serviceRoleKey = (
+    env.SUPABASE_SERVICE_ROLE_KEY ||
+    env.SUPABASE_SECRET_KEY ||
+    env.SERVICE_ROLE_KEY ||
+    ''
+  ).trim();
   if (!supabaseUrl || !serviceRoleKey) {
     return null;
   }
@@ -98,13 +116,46 @@ function getSupabaseConfig(env: ServerEnv): {
 }
 
 function getPaystackSecretKey(env: ServerEnv): string | null {
-  const key = (env.Test_secret_key || '').trim();
+  const key = (
+    env.Test_secret_key ||
+    env.TEST_SECRET_KEY ||
+    env.PAYSTACK_SECRET_KEY ||
+    env.PAYSTACK_TEST_SECRET_KEY ||
+    ''
+  ).trim();
   return key.length > 0 ? key : null;
 }
 
 function getWebhookSigningSecret(env: ServerEnv): string | null {
-  const secret = (env.Webhook_signing_secret || env.Test_secret_key || '').trim();
+  const secret = (
+    env.Webhook_signing_secret ||
+    env.WEBHOOK_SIGNING_SECRET ||
+    env.PAYSTACK_WEBHOOK_SECRET ||
+    getPaystackSecretKey(env) ||
+    ''
+  ).trim();
   return secret.length > 0 ? secret : null;
+}
+
+function getMissingCheckoutEnvVars(env: ServerEnv): string[] {
+  const missing: string[] = [];
+  const hasUrl = Boolean(
+    (env.SUPABASE_URL || env.VITE_SUPABASE_URL || env.PUBLIC_SUPABASE_URL || '').trim(),
+  );
+  const hasServiceRole = Boolean(
+    (
+      env.SUPABASE_SERVICE_ROLE_KEY ||
+      env.SUPABASE_SECRET_KEY ||
+      env.SERVICE_ROLE_KEY ||
+      ''
+    ).trim(),
+  );
+  const hasPaystackKey = Boolean(getPaystackSecretKey(env));
+
+  if (!hasServiceRole) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (!hasUrl) missing.push('SUPABASE_URL');
+  if (!hasPaystackKey) missing.push('Test_secret_key');
+  return missing;
 }
 
 function generateOrderReference(): string {
@@ -237,8 +288,14 @@ async function insertPendingOrderResilient(
     'reserved_until',
     'items',
   ]);
+  const columnFallbackMap: Record<string, string> = {
+    buyer_name: 'customer_name',
+    buyer_email: 'customer_email',
+    buyer_phone: 'customer_phone',
+    delivery_address: 'shipping_address',
+  };
 
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  for (let attempt = 0; attempt < 12; attempt += 1) {
     const res = await supabaseRestFetch(config, 'orders', {
       method: 'POST',
       headers: {
@@ -254,7 +311,12 @@ async function insertPendingOrderResilient(
     const errText = await res.text();
     const missingColumn = parseMissingColumnFromPostgrestError(errText);
     if (missingColumn && !coreKeys.has(missingColumn)) {
+      const value = workingPayload[missingColumn];
       delete workingPayload[missingColumn];
+      const fallbackColumn = columnFallbackMap[missingColumn];
+      if (fallbackColumn && value !== undefined && !(fallbackColumn in workingPayload)) {
+        workingPayload[fallbackColumn] = value;
+      }
       continue;
     }
 
@@ -454,10 +516,10 @@ async function handleCheckoutInit(
   const supabaseConfig = getSupabaseConfig(env);
   const paystackSecretKey = getPaystackSecretKey(env);
   if (!supabaseConfig || !paystackSecretKey) {
+    const missing = getMissingCheckoutEnvVars(env);
     return jsonResponse(
       {
-        error:
-          'Server checkout configuration is incomplete. Set SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL, and Test_secret_key.',
+        error: `Server checkout configuration is incomplete. Missing server variable(s): ${missing.join(', ')}.`,
       },
       500,
     );
