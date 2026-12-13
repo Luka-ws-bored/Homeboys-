@@ -27,6 +27,7 @@ import { isSupabaseConfigured, supabaseConfigError } from '../lib/supabase';
 import type {
   Audience,
   Condition,
+  LookbookEntry,
   Pin,
   Product,
   ProductCategory,
@@ -54,6 +55,7 @@ export function AdminPage() {
     deleteProduct,
     toggleProductHomepage,
     addLook,
+    updateLook,
     deleteLook,
   } = useStore();
 
@@ -96,9 +98,10 @@ export function AdminPage() {
     'Saved',
   );
 
-  // Lookbook form state + visual pin coordinates
+  // Lookbook form state + visual pin coordinates (supports Add & Edit)
   const lookFileRef = useRef<HTMLInputElement>(null);
   const lookCanvasRef = useRef<HTMLDivElement>(null);
+  const [editingLookId, setEditingLookId] = useState<string | null>(null);
   const [lookImageFile, setLookImageFile] = useState<File | null>(null);
   const [lookImageUrl, setLookImageUrl] = useState('');
   const [lookImageName, setLookImageName] = useState('');
@@ -113,6 +116,9 @@ export function AdminPage() {
   const [lookSaving, setLookSaving] = useState(false);
   const [lookError, setLookError] = useState('');
   const [savedLookTitle, setSavedLookTitle] = useState('');
+  const [savedLookVerb, setSavedLookVerb] = useState<'Saved' | 'Updated'>(
+    'Saved',
+  );
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -316,7 +322,9 @@ export function AdminPage() {
       setLookImageUrl(previewUrl);
       setLookImageName(file.name);
       setPendingCoords(null);
-      setLookPins([]);
+      if (!editingLookId) {
+        setLookPins([]);
+      }
     } catch (err) {
       setLookImageFile(null);
       if (lookFileRef.current) lookFileRef.current.value = '';
@@ -488,6 +496,36 @@ export function AdminPage() {
     );
   };
 
+  const resetLookForm = () => {
+    setEditingLookId(null);
+    setLookImageFile(null);
+    setLookImageUrl('');
+    setLookImageName('');
+    setLookTitle('');
+    setTaggedProductIds([]);
+    setLookPins([]);
+    setPendingCoords(null);
+    setPendingPinProductId('');
+    if (lookFileRef.current) lookFileRef.current.value = '';
+  };
+
+  const handleStartEditLook = (look: LookbookEntry) => {
+    setEditingLookId(look.id);
+    setLookImageFile(null);
+    setLookImageUrl(look.lookImageUrl);
+    setLookImageName('');
+    setLookTitle(look.title);
+    setTaggedProductIds([...look.taggedProductIds]);
+    setLookPins((look.pins ?? []).map((pin) => ({ ...pin })));
+    setPendingCoords(null);
+    setPendingPinProductId('');
+    setLookError('');
+    setSavedLookTitle('');
+    if (lookFileRef.current) lookFileRef.current.value = '';
+    const heading = document.getElementById('admin-lookbook-heading');
+    heading?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const handleLookSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setLookError('');
@@ -506,25 +544,23 @@ export function AdminPage() {
       return;
     }
 
+    const payload = {
+      title: lookTitle,
+      lookImageUrl: lookImageFile ? '' : lookImageUrl,
+      lookImageFile,
+      taggedProductIds,
+      pins: lookPins,
+    };
+
     setLookSaving(true);
     try {
-      const created = await addLook({
-        title: lookTitle,
-        lookImageUrl: lookImageFile ? '' : lookImageUrl,
-        lookImageFile,
-        taggedProductIds,
-        pins: lookPins,
-      });
+      const saved = editingLookId
+        ? await updateLook(editingLookId, payload)
+        : await addLook(payload);
 
-      setSavedLookTitle(created.title);
-      setLookImageFile(null);
-      setLookImageUrl('');
-      setLookImageName('');
-      setLookTitle('');
-      setTaggedProductIds([]);
-      setLookPins([]);
-      setPendingCoords(null);
-      if (lookFileRef.current) lookFileRef.current.value = '';
+      setSavedLookVerb(editingLookId ? 'Updated' : 'Saved');
+      setSavedLookTitle(saved.title);
+      resetLookForm();
     } catch (err) {
       setLookError(
         err instanceof Error ? err.message : 'Could not save lookbook entry.',
@@ -583,6 +619,9 @@ export function AdminPage() {
     setBusyItemId(lookId);
     try {
       await deleteLook(lookId);
+      if (editingLookId === lookId) {
+        resetLookForm();
+      }
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : 'Could not delete lookbook entry.',
@@ -955,7 +994,7 @@ export function AdminPage() {
             )}
 
             {savedProductSlug && (
-              <div className="border border-line bg-surface-alt px-4 py-3 text-xs text-ink flex flex-wrap items-center justify-between gap-3">
+              <div className="animate-panel-enter border border-line bg-surface-alt px-4 py-3 text-xs text-ink flex flex-wrap items-center justify-between gap-3">
                 <span>
                   {savedProductVerb} &ldquo;{savedProductName}&rdquo; in store.
                 </span>
@@ -992,19 +1031,31 @@ export function AdminPage() {
           </form>
         </section>
 
-        {/* 2. Lookbook form with interactive visual pin tagging */}
+        {/* 2. Lookbook form (Add & Edit) with interactive visual pin tagging */}
         <section aria-labelledby="admin-lookbook-heading" className="text-left">
-          <div className="border-b border-line pb-4">
-            <h2
-              id="admin-lookbook-heading"
-              className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-normal leading-[1.15] text-ink"
-            >
-              Add lookbook entry
-            </h2>
-            <p className="mt-2 text-xs text-muted">
-              Upload a model photo, tap anywhere on it to place garment pins,
-              and save to Shop the look.
-            </p>
+          <div className="flex items-start justify-between gap-4 border-b border-line pb-4">
+            <div>
+              <h2
+                id="admin-lookbook-heading"
+                className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-normal leading-[1.15] text-ink"
+              >
+                {editingLookId ? 'Edit lookbook entry' : 'Add lookbook entry'}
+              </h2>
+              <p className="mt-2 text-xs text-muted">
+                {editingLookId
+                  ? 'Update look title, tagged garments, or tap the photo to adjust pins.'
+                  : 'Upload a model photo, tap anywhere on it to place garment pins, and save to Shop the look.'}
+              </p>
+            </div>
+            {editingLookId && (
+              <button
+                type="button"
+                onClick={resetLookForm}
+                className="inline-flex min-h-11 shrink-0 items-center border border-line bg-surface px-3 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-75 cursor-pointer"
+              >
+                Cancel edit
+              </button>
+            )}
           </div>
 
           <form onSubmit={handleLookSubmit} className="mt-6 space-y-5">
@@ -1026,11 +1077,15 @@ export function AdminPage() {
                   onChange={handleLookFileChange}
                   className="block w-full text-xs text-muted file:mr-3 file:min-h-11 file:border file:border-line file:bg-surface file:px-4 file:py-2 file:font-mono file:text-xs file:text-ink file:cursor-pointer hover:file:bg-surface-alt"
                 />
-                {lookImageName && (
+                {lookImageName ? (
                   <p className="text-xs text-muted break-all">
                     Selected: {lookImageName}
                   </p>
-                )}
+                ) : editingLookId && lookImageUrl ? (
+                  <p className="text-xs text-muted">
+                    Using current saved photo unless you select a new file.
+                  </p>
+                ) : null}
 
                 {lookImageUrl ? (
                   <div className="space-y-3">
@@ -1260,8 +1315,10 @@ export function AdminPage() {
             )}
 
             {savedLookTitle && (
-              <div className="border border-line bg-surface-alt px-4 py-3 text-xs text-ink flex flex-wrap items-center justify-between gap-3">
-                <span>Saved &ldquo;{savedLookTitle}&rdquo; to lookbook.</span>
+              <div className="animate-panel-enter border border-line bg-surface-alt px-4 py-3 text-xs text-ink flex flex-wrap items-center justify-between gap-3">
+                <span>
+                  {savedLookVerb} &ldquo;{savedLookTitle}&rdquo; in lookbook.
+                </span>
                 <Link
                   to="/"
                   className="underline underline-offset-4 hover:opacity-75"
@@ -1276,7 +1333,13 @@ export function AdminPage() {
               disabled={lookSaving}
               className="inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85 disabled:opacity-50 cursor-pointer"
             >
-              {lookSaving ? 'Saving look...' : 'Save lookbook entry'}
+              {lookSaving
+                ? editingLookId
+                  ? 'Updating look...'
+                  : 'Saving look...'
+                : editingLookId
+                  ? 'Update lookbook entry'
+                  : 'Save lookbook entry'}
             </button>
           </form>
         </section>
@@ -1447,11 +1510,12 @@ export function AdminPage() {
           ) : (
             <ul className="divide-y divide-line border-b border-line">
               {looks.map((look) => {
+                const isEditing = editingLookId === look.id;
                 const isBusy = busyItemId === look.id;
                 return (
                   <li
                     key={look.id}
-                    className="flex items-center justify-between gap-4 py-4"
+                    className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <img
@@ -1474,15 +1538,29 @@ export function AdminPage() {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleDeleteLook(look.id)}
-                      aria-label={`Delete ${look.title}`}
-                      className="inline-flex min-h-11 shrink-0 items-center border border-line bg-surface px-3 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-70 disabled:opacity-50 cursor-pointer"
-                    >
-                      Delete
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleStartEditLook(look)}
+                        className={`inline-flex min-h-11 items-center border px-3 py-2 text-xs transition-opacity duration-150 hover:opacity-80 disabled:opacity-50 cursor-pointer ${
+                          isEditing
+                            ? 'border-ink bg-surface-alt text-ink'
+                            : 'border-line bg-surface text-ink'
+                        }`}
+                      >
+                        {isEditing ? 'Editing' : 'Edit'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleDeleteLook(look.id)}
+                        aria-label={`Delete ${look.title}`}
+                        className="inline-flex min-h-11 shrink-0 items-center border border-line bg-surface px-3 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-70 disabled:opacity-50 cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </li>
                 );
               })}

@@ -1,0 +1,175 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ProductCard } from '../components/ProductCard';
+import { useBag } from '../context/BagContext';
+import { useWishlist } from '../context/WishlistContext';
+import type { Product } from '../types';
+
+export function WishlistPage() {
+  const { items, isLoadingItems, removeItem, clearWishlist } = useWishlist();
+  const { addItem: addBagItem, hasItem: hasBagItem, openBag } = useBag();
+  const [movedLabel, setMovedLabel] = useState<string | null>(null);
+
+  const movableItems = items.filter(
+    (item) => item.status === 'Available' && !hasBagItem(item.id),
+  );
+
+  const handleMoveToBag = (product: Product) => {
+    const added = addBagItem(product);
+    if (!added) return;
+    removeItem(product.id);
+    setMovedLabel(product.name);
+  };
+
+  const handleMoveAllAvailable = () => {
+    if (movableItems.length === 0) return;
+    let movedCount = 0;
+    for (const item of movableItems) {
+      if (addBagItem(item)) {
+        removeItem(item.id);
+        movedCount += 1;
+      }
+    }
+    if (movedCount > 0) {
+      setMovedLabel(
+        movedCount === 1 ? movableItems[0].name : `${movedCount} pieces`,
+      );
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-12">
+      <header className="flex flex-col gap-4 border-b border-line pb-8 sm:flex-row sm:items-end sm:justify-between">
+        <div className="max-w-xl text-left">
+          <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-4xl font-normal leading-[1.15] text-ink">
+            Wishlist
+          </h1>
+          <p className="mt-3 text-sm font-normal leading-[1.5] text-muted text-left">
+            Saved one-of-one pieces for later without adding them to your bag.
+            Items remain available to all shoppers until checked out.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs text-muted shrink-0">
+          <span className="tabular-nums">
+            {items.length} {items.length === 1 ? 'piece' : 'pieces'}
+          </span>
+
+          {movableItems.length > 0 && (
+            <button
+              type="button"
+              onClick={handleMoveAllAvailable}
+              className="inline-flex min-h-11 items-center justify-center bg-ink px-4 py-2 text-xs font-medium text-surface transition-opacity duration-150 hover:opacity-85 cursor-pointer"
+            >
+              Move available to bag ({movableItems.length})
+            </button>
+          )}
+
+          {items.length > 0 && (
+            <button
+              type="button"
+              onClick={clearWishlist}
+              className="inline-flex min-h-11 items-center justify-center border border-line bg-surface px-4 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-75 cursor-pointer"
+            >
+              Clear wishlist
+            </button>
+          )}
+        </div>
+      </header>
+
+      {movedLabel && (
+        <div className="animate-panel-enter mt-6 flex flex-wrap items-center justify-between gap-3 border border-line bg-surface-alt px-4 py-3 text-xs text-ink">
+          <span>Moved {movedLabel} to your bag.</span>
+          <button
+            type="button"
+            onClick={openBag}
+            className="font-medium underline underline-offset-4 hover:opacity-75 cursor-pointer"
+          >
+            Check Bag
+          </button>
+        </div>
+      )}
+
+      {isLoadingItems && items.length === 0 ? (
+        <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-10 lg:grid-cols-4 lg:gap-x-6">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div key={idx} className="space-y-3">
+              <div className="aspect-[3/4] w-full bg-surface-alt" />
+              <div className="h-4 w-3/4 bg-surface-alt" />
+              <div className="h-3 w-1/2 bg-surface-alt" />
+            </div>
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <div className="py-16 text-left sm:text-center">
+          <p className="text-sm font-normal text-muted">
+            You have no saved items yet.
+          </p>
+          <p className="mt-2 text-xs text-muted">
+            Tap the save icon on any garment to keep track of pieces you want to
+            revisit later.
+          </p>
+          <div className="mt-6 flex flex-wrap justify-start gap-3 sm:justify-center">
+            <Link
+              to="/collection"
+              className="btn-press inline-flex min-h-12 items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85"
+            >
+              Browse collection
+            </Link>
+            <Link
+              to="/"
+              className="btn-press inline-flex min-h-12 items-center justify-center border border-line bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-80"
+            >
+              Back to home
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-12 lg:grid-cols-4 lg:gap-x-6">
+          {items.map((product) => {
+            const isAvailable = product.status === 'Available';
+            const inBag = hasBagItem(product.id);
+
+            return (
+              <div key={product.id} className="flex flex-col">
+                <ProductCard product={product} />
+                <div className="mt-3 flex items-center gap-2 border-t border-line pt-3">
+                  {!isAvailable ? (
+                    <span className="inline-flex min-h-11 flex-1 items-center text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
+                      {product.status}
+                    </span>
+                  ) : inBag ? (
+                    <button
+                      type="button"
+                      onClick={openBag}
+                      className="inline-flex min-h-11 flex-1 items-center justify-center border border-line bg-surface-alt px-3 text-xs font-medium text-ink transition-opacity duration-150 hover:opacity-80 cursor-pointer"
+                    >
+                      Check Bag
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleMoveToBag(product)}
+                      className="inline-flex min-h-11 flex-1 items-center justify-center bg-ink px-3 text-xs font-medium text-surface transition-opacity duration-150 hover:opacity-85 cursor-pointer"
+                    >
+                      Move to bag
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => removeItem(product.id)}
+                    aria-label={`Remove ${product.name} from wishlist`}
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center border border-line bg-surface px-3 text-xs font-normal text-muted transition-opacity duration-150 hover:text-ink cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

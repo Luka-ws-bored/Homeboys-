@@ -51,13 +51,17 @@
   button:not(:disabled),
   a.btn-press,
   .card-press {
-    transition: transform 100ms var(--ease-enter);
+    transition:
+      transform 120ms var(--ease-enter),
+      opacity 150ms var(--ease-enter),
+      background-color 150ms var(--ease-enter),
+      border-color 150ms var(--ease-enter);
   }
 
   button:not(:disabled):active,
   a.btn-press:active,
   .card-press:active {
-    transform: scale(0.97);
+    transform: scale(0.975);
   }
 
   /* With prefers-reduced-motion, keep only opacity changes */
@@ -92,12 +96,73 @@
   opacity: 1;
 }
 
-/* Layered shadow used strictly on bag drawer and pin popups */
+/* Layered shadow used strictly on bag drawer, pin popups, and card hover */
 .shadow-layered {
   box-shadow:
     0 1px 2px rgba(18, 22, 28, 0.06),
     0 4px 8px rgba(18, 22, 28, 0.06),
     0 12px 24px rgba(18, 22, 28, 0.08);
+}
+
+/* Mobile-first product card elevation + touch/hover micro-interactions */
+.product-card {
+  border: 1px solid rgba(217, 222, 229, 0.72);
+  box-shadow:
+    0 1px 2px rgba(18, 22, 28, 0.04),
+    0 4px 10px rgba(18, 22, 28, 0.03);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 180ms var(--ease-enter),
+    box-shadow 180ms var(--ease-enter),
+    border-color 180ms var(--ease-enter);
+}
+
+.product-card-media {
+  transition: transform 200ms var(--ease-enter);
+}
+
+.product-card:has(a:focus-visible) {
+  border-color: var(--color-ink);
+  box-shadow:
+    0 2px 6px rgba(18, 22, 28, 0.06),
+    0 8px 18px rgba(18, 22, 28, 0.06);
+}
+
+.product-card:has(a:active) {
+  transform: scale(0.982);
+  border-color: rgba(18, 22, 28, 0.28);
+  box-shadow:
+    0 1px 2px rgba(18, 22, 28, 0.08),
+    0 3px 8px rgba(18, 22, 28, 0.06);
+}
+
+.product-card:has(a:active) .product-card-media {
+  transform: scale(1.02);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .product-card {
+    border-color: rgba(217, 222, 229, 0.45);
+    box-shadow: 0 1px 2px rgba(18, 22, 28, 0.02);
+  }
+
+  .product-card:hover {
+    transform: translateY(-2px) scale(1.015);
+    border-color: var(--color-line);
+    box-shadow:
+      0 4px 10px rgba(18, 22, 28, 0.05),
+      0 14px 28px rgba(18, 22, 28, 0.08);
+  }
+
+  .product-card:hover .product-card-media {
+    transform: scale(1.03);
+  }
+
+  .product-card:has(a:active) {
+    transform: translateY(0) scale(0.99);
+    box-shadow: 0 2px 6px rgba(18, 22, 28, 0.06);
+  }
 }
 
 /* Cart count bump: 1 -> 1.15 -> 1 over 250ms */
@@ -136,6 +201,22 @@
 
 .animate-look-copy {
   animation: look-copy-spring 260ms var(--ease-spring) both;
+}
+
+/* Restrained editorial reveal for accordions, bag state changes, and notices */
+@keyframes panel-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-panel-enter {
+  animation: panel-enter 180ms var(--ease-enter) both;
 }
 
 /* Smooth horizontal glide for overflowing mobile garment titles/descriptions */

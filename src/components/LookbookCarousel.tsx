@@ -257,7 +257,7 @@ export function LookbookCarousel({
               {activePinEntry && (
                 <div
                   data-look-pin
-                  className={`absolute left-3 right-3 sm:right-auto sm:w-72 z-20 flex items-center gap-2 bg-surface p-2 text-left shadow-layered transition-opacity duration-150 ${
+                  className={`animate-panel-enter absolute left-3 right-3 sm:right-auto sm:w-72 z-20 flex items-center gap-2 bg-surface p-2 text-left shadow-layered ${
                     activePinEntry.pin.yPercent > 65 ? 'top-3' : 'bottom-3'
                   }`}
                 >

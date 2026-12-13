@@ -314,6 +314,13 @@ export function MenuOverlay({
 
           <div className="pt-8 text-xs text-muted flex flex-wrap gap-x-6 gap-y-1">
             <Link
+              to="/wishlist"
+              onClick={onClose}
+              className="inline-flex min-h-11 items-center hover:text-ink transition-opacity"
+            >
+              Wishlist
+            </Link>
+            <Link
               to="/support"
               onClick={onClose}
               className="inline-flex min-h-11 items-center hover:text-ink transition-opacity"

@@ -414,7 +414,7 @@ export const supabaseRepository: StoreRepository = {
     const slug = slugifyName(input.name, existingSlugs);
     const cleanedDetails = cleanOptionalDetails(input.details);
 
-    const basePayload = {
+    const basePayload: Record<string, unknown> = {
       slug,
       name: input.name.trim(),
       description: input.description.trim(),
@@ -427,32 +427,48 @@ export const supabaseRepository: StoreRepository = {
       image_url: finalImageUrl,
       fit_and_measurements: cleanOptionalText(input.measurements) ?? null,
       fabric_and_care: buildCombinedFabricCare(input),
+      is_sold: input.status === 'Sold',
+      stock_count: input.status === 'Sold' ? 0 : 1,
     };
 
-    let { data, error } = await client
-      .from('products')
-      .insert({
-        ...basePayload,
-        details: cleanedDetails ?? null,
-      })
-      .select('*')
-      .single();
+    const insertPayload: Record<string, unknown> = {
+      ...basePayload,
+      details: cleanedDetails ?? null,
+    };
 
-    if (
-      error &&
-      cleanedDetails &&
-      (error.code === '22P02' || error.code === '42804')
-    ) {
-      const retry = await client
+    let data: unknown = null;
+    let error: { code?: string; message: string } | null = null;
+
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const res = await client
         .from('products')
-        .insert({
-          ...basePayload,
-          details: cleanedDetails.join('\n'),
-        })
+        .insert(insertPayload)
         .select('*')
         .single();
-      data = retry.data;
-      error = retry.error;
+      data = res.data;
+      error = res.error;
+      if (!error) break;
+
+      if (
+        cleanedDetails &&
+        (error.code === '22P02' || error.code === '42804') &&
+        Array.isArray(insertPayload.details)
+      ) {
+        insertPayload.details = cleanedDetails.join('\n');
+        continue;
+      }
+
+      const missingColMatch = /Could not find the '([^']+)' column/i.exec(
+        error.message,
+      );
+      if (
+        missingColMatch?.[1] &&
+        (missingColMatch[1] === 'is_sold' || missingColMatch[1] === 'stock_count')
+      ) {
+        delete insertPayload[missingColMatch[1]];
+        continue;
+      }
+      break;
     }
 
     if (error || !data) {
@@ -475,7 +491,7 @@ export const supabaseRepository: StoreRepository = {
     }
 
     const cleanedDetails = cleanOptionalDetails(input.details);
-    const basePayload = {
+    const updatePayload: Record<string, unknown> = {
       name: input.name.trim(),
       description: input.description.trim(),
       price_naira: Math.max(0, Math.round(input.priceNaira)),
@@ -487,34 +503,45 @@ export const supabaseRepository: StoreRepository = {
       image_url: finalImageUrl,
       fit_and_measurements: cleanOptionalText(input.measurements) ?? null,
       fabric_and_care: buildCombinedFabricCare(input),
+      details: cleanedDetails ?? null,
+      is_sold: input.status === 'Sold',
+      stock_count: input.status === 'Sold' ? 0 : 1,
     };
 
-    let { data, error } = await client
-      .from('products')
-      .update({
-        ...basePayload,
-        details: cleanedDetails ?? null,
-      })
-      .eq('id', id)
-      .select('*')
-      .single();
+    let data: unknown = null;
+    let error: { code?: string; message: string } | null = null;
 
-    if (
-      error &&
-      cleanedDetails &&
-      (error.code === '22P02' || error.code === '42804')
-    ) {
-      const retry = await client
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const res = await client
         .from('products')
-        .update({
-          ...basePayload,
-          details: cleanedDetails.join('\n'),
-        })
+        .update(updatePayload)
         .eq('id', id)
         .select('*')
         .single();
-      data = retry.data;
-      error = retry.error;
+      data = res.data;
+      error = res.error;
+      if (!error) break;
+
+      if (
+        cleanedDetails &&
+        (error.code === '22P02' || error.code === '42804') &&
+        Array.isArray(updatePayload.details)
+      ) {
+        updatePayload.details = cleanedDetails.join('\n');
+        continue;
+      }
+
+      const missingColMatch = /Could not find the '([^']+)' column/i.exec(
+        error.message,
+      );
+      if (
+        missingColMatch?.[1] &&
+        (missingColMatch[1] === 'is_sold' || missingColMatch[1] === 'stock_count')
+      ) {
+        delete updatePayload[missingColMatch[1]];
+        continue;
+      }
+      break;
     }
 
     if (error || !data) {
@@ -725,6 +752,103 @@ export const supabaseRepository: StoreRepository = {
 
       if (tagInsertErr) {
         await client.from('looks').delete().eq('id', lookRow.id);
+        throw new Error(`Could not save look tags: ${tagInsertErr.message}`);
+      }
+    }
+
+    notifyListeners();
+    return {
+      id: lookRow.id,
+      title: lookRow.title,
+      lookImageUrl: sanitizeImageUrl(lookRow.look_image_url),
+      taggedProductIds: Array.from(
+        new Set([...input.taggedProductIds, ...cleanPins.map((p) => p.productId)]),
+      ),
+      pins: cleanPins,
+    };
+  },
+
+  async updateLook(
+    id: string,
+    input: NewLookbookEntryInput,
+  ): Promise<LookbookEntry> {
+    const client = await requireAuthenticatedAdmin();
+
+    const finalLookImageUrl = input.lookImageFile
+      ? await uploadMediaFile(input.lookImageFile, 'looks')
+      : sanitizeImageUrl(input.lookImageUrl);
+
+    if (!finalLookImageUrl) {
+      throw new Error('Provide or upload a valid lookbook photo.');
+    }
+
+    const { data: updatedLook, error: updateLookErr } = await client
+      .from('looks')
+      .update({
+        title: input.title.trim(),
+        look_image_url: finalLookImageUrl,
+      })
+      .eq('id', id)
+      .select('id, title, look_image_url, sort_order, created_at')
+      .single();
+
+    if (updateLookErr || !updatedLook) {
+      throw new Error(
+        updateLookErr?.message ?? 'Could not update lookbook entry.',
+      );
+    }
+
+    const lookRow = updatedLook as SupabaseLookRow;
+    const cleanPins = (input.pins ?? []).map((pin) => ({
+      productId: pin.productId,
+      xPercent: Math.max(4, Math.min(96, Math.round(pin.xPercent))),
+      yPercent: Math.max(4, Math.min(96, Math.round(pin.yPercent))),
+    }));
+
+    const pinnedProductIds = new Set(cleanPins.map((pin) => pin.productId));
+    const unpinnedProductIds = Array.from(
+      new Set(input.taggedProductIds),
+    ).filter((pid) => !pinnedProductIds.has(pid));
+
+    const tagPayload = [
+      ...cleanPins.map((pin) => ({
+        look_id: lookRow.id,
+        product_id: pin.productId,
+        x_percent: pin.xPercent,
+        y_percent: pin.yPercent,
+      })),
+      ...unpinnedProductIds.map((pid) => ({
+        look_id: lookRow.id,
+        product_id: pid,
+        x_percent: null as number | null,
+        y_percent: null as number | null,
+      })),
+    ];
+
+    const { error: tagDeleteErr } = await client
+      .from('look_tags')
+      .delete()
+      .eq('look_id', id);
+    if (tagDeleteErr) {
+      throw new Error(`Could not update look tags: ${tagDeleteErr.message}`);
+    }
+
+    if (tagPayload.length > 0) {
+      let { error: tagInsertErr } = await client
+        .from('look_tags')
+        .insert(tagPayload);
+
+      if (tagInsertErr && tagInsertErr.code === '23502') {
+        const fallbackPayload = tagPayload.map((row) => ({
+          ...row,
+          x_percent: row.x_percent ?? 50,
+          y_percent: row.y_percent ?? 50,
+        }));
+        const retry = await client.from('look_tags').insert(fallbackPayload);
+        tagInsertErr = retry.error;
+      }
+
+      if (tagInsertErr) {
         throw new Error(`Could not save look tags: ${tagInsertErr.message}`);
       }
     }

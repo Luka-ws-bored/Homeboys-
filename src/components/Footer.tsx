@@ -8,6 +8,7 @@ const MENU_LINKS = [
   { label: 'Babes', to: '/collection/woman' },
   { label: 'Guys', to: '/collection/man' },
   { label: 'Shop all', to: '/collection' },
+  { label: 'Wishlist', to: '/wishlist' },
   { label: 'Support', to: '/support' },
   { label: 'Admin', to: '/admin' },
 ] as const;

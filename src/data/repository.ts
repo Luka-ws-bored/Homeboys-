@@ -19,6 +19,7 @@ export interface StoreRepository {
   toggleProductHomepage(id: string): Promise<void>;
   listLooks(): Promise<LookbookEntry[]>;
   addLook(input: NewLookbookEntryInput): Promise<LookbookEntry>;
+  updateLook(id: string, input: NewLookbookEntryInput): Promise<LookbookEntry>;
   deleteLook(id: string): Promise<void>;
   subscribe(listener: () => void): () => void;
   getSiteSettings(): Promise<SiteSettings>;

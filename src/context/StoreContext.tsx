@@ -27,6 +27,7 @@ interface StoreContextValue {
   deleteProduct: (id: string) => Promise<void>;
   toggleProductHomepage: (id: string) => Promise<void>;
   addLook: (input: NewLookbookEntryInput) => Promise<LookbookEntry>;
+  updateLook: (id: string, input: NewLookbookEntryInput) => Promise<LookbookEntry>;
   deleteLook: (id: string) => Promise<void>;
 }
 
@@ -96,6 +97,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return repository.addLook(input);
   }, []);
 
+  const updateLook = useCallback(
+    async (id: string, input: NewLookbookEntryInput) => {
+      return repository.updateLook(id, input);
+    },
+    [],
+  );
+
   const deleteLook = useCallback(async (id: string) => {
     await repository.deleteLook(id);
   }, []);
@@ -112,6 +120,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       deleteProduct,
       toggleProductHomepage,
       addLook,
+      updateLook,
       deleteLook,
     }),
     [
@@ -125,6 +134,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       deleteProduct,
       toggleProductHomepage,
       addLook,
+      updateLook,
       deleteLook,
     ],
   );

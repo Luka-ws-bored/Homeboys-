@@ -6,6 +6,7 @@ import { BagDrawer } from './BagDrawer';
 import { Footer } from './Footer';
 import { Header } from './Header';
 import { MenuOverlay } from './MenuOverlay';
+import { WishlistDrawer } from './WishlistDrawer';
 
 export function Layout({ children }: { children: ReactNode }) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -45,6 +46,7 @@ export function Layout({ children }: { children: ReactNode }) {
         }}
       />
       <BagDrawer />
+      <WishlistDrawer />
 
       <main id="main-content" className="flex-1">
         {children}

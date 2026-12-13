@@ -227,21 +227,21 @@ export function BagDrawer() {
           <div className="mt-6 flex flex-col gap-3">
             {items.length > 0 ? (
               <>
+                <Link
+                  to="/checkout"
+                  onClick={closeBag}
+                  className="btn-press inline-flex min-h-12 w-full items-center justify-center border border-surface bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-90"
+                >
+                  Proceed to checkout
+                </Link>
                 <a
                   href={buildWhatsAppClaimUrl(items)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="btn-press inline-flex min-h-12 w-full items-center justify-center bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-90"
+                  className="btn-press inline-flex min-h-12 w-full items-center justify-center border border-surface bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-90"
                 >
                   Claim via WhatsApp
                 </a>
-                <Link
-                  to="/checkout"
-                  onClick={closeBag}
-                  className="btn-press inline-flex min-h-12 w-full items-center justify-center border border-footer-muted bg-footer-bg px-6 py-3 text-sm font-medium text-footer-text transition-opacity duration-150 hover:opacity-85"
-                >
-                  Proceed to checkout
-                </Link>
               </>
             ) : (
               <>
@@ -250,14 +250,14 @@ export function BagDrawer() {
                   disabled
                   className="inline-flex min-h-12 w-full items-center justify-center border border-hairline-dark bg-footer-bg px-6 py-3 text-sm font-medium text-footer-muted cursor-not-allowed"
                 >
-                  Claim via WhatsApp
+                  Proceed to checkout
                 </button>
                 <button
                   type="button"
                   disabled
                   className="inline-flex min-h-12 w-full items-center justify-center border border-hairline-dark bg-footer-bg px-6 py-3 text-sm font-medium text-footer-muted cursor-not-allowed"
                 >
-                  Proceed to checkout
+                  Claim via WhatsApp
                 </button>
               </>
             )}

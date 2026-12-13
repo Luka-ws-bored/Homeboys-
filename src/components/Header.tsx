@@ -1,7 +1,8 @@
-import { ChevronDown, Search } from 'lucide-react';
+import { ChevronDown, Heart, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useBag } from '../context/BagContext';
+import { useWishlist } from '../context/WishlistContext';
 import { Wordmark } from './Wordmark';
 
 interface HeaderProps {
@@ -27,9 +28,13 @@ const CONDITION_QUICK_LINKS = [
 
 export function Header({ onOpenMenu, onOpenSearch }: HeaderProps) {
   const { items, openBag } = useBag();
+  const { items: wishlistItems, openWishlist } = useWishlist();
   const paddedCount = String(items.length).padStart(2, '0');
+  const paddedWishlistCount = String(wishlistItems.length).padStart(2, '0');
   const prevCountRef = useRef(items.length);
+  const prevWishlistCountRef = useRef(wishlistItems.length);
   const [bumpKey, setBumpKey] = useState(0);
+  const [wishlistBumpKey, setWishlistBumpKey] = useState(0);
   const [openDropdown, setOpenDropdown] = useState<GenderMenuKey | null>(null);
   const navRef = useRef<HTMLDivElement>(null);
   const { pathname, search } = useLocation();
@@ -40,6 +45,13 @@ export function Header({ onOpenMenu, onOpenSearch }: HeaderProps) {
     }
     prevCountRef.current = items.length;
   }, [items.length]);
+
+  useEffect(() => {
+    if (wishlistItems.length > prevWishlistCountRef.current) {
+      setWishlistBumpKey((k) => k + 1);
+    }
+    prevWishlistCountRef.current = wishlistItems.length;
+  }, [wishlistItems.length]);
 
   useEffect(() => {
     setOpenDropdown(null);
@@ -148,13 +160,16 @@ export function Header({ onOpenMenu, onOpenSearch }: HeaderProps) {
 
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-surface">
-      <div className="mx-auto grid h-14 sm:h-16 max-w-7xl grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 sm:px-6 lg:px-8">
-        <div ref={navRef} className="flex items-center justify-start gap-2 sm:gap-3">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 min-[360px]:px-4 sm:h-16 sm:px-6 md:grid md:grid-cols-[1fr_auto_1fr] md:gap-4 lg:px-8">
+        <div
+          ref={navRef}
+          className="flex items-center justify-start gap-2 sm:gap-3 shrink-0"
+        >
           <button
             type="button"
             onClick={onOpenMenu}
             aria-label="Open navigation menu"
-            className="inline-flex h-11 w-11 -ml-2.5 items-center justify-center text-ink transition-opacity duration-150 hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer shrink-0"
+            className="inline-flex h-11 w-11 -ml-2 items-center justify-center text-ink transition-opacity duration-150 hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer shrink-0"
           >
             <svg
               width="24"
@@ -189,12 +204,12 @@ export function Header({ onOpenMenu, onOpenSearch }: HeaderProps) {
         <Link
           to="/"
           aria-label="Homeboys* Home"
-          className="inline-flex items-center justify-center py-1 transition-opacity duration-150 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink whitespace-nowrap shrink-0"
+          className="inline-flex items-center justify-center py-1 transition-opacity duration-150 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink whitespace-nowrap shrink-0 md:justify-self-center"
         >
           <Wordmark variant="header" tone="dark" />
         </Link>
 
-        <div className="flex items-center justify-end gap-2 sm:gap-4">
+        <div className="flex items-center justify-end gap-1 min-[360px]:gap-2 sm:gap-3 lg:gap-4 shrink-0">
           <button
             type="button"
             onClick={onOpenSearch}
@@ -206,9 +221,36 @@ export function Header({ onOpenMenu, onOpenSearch }: HeaderProps) {
           </button>
           <button
             type="button"
+            onClick={openWishlist}
+            aria-label={`Open wishlist, ${wishlistItems.length} saved items`}
+            className="inline-flex min-h-11 min-w-11 items-center justify-end gap-1 px-1.5 text-[11px] font-medium uppercase tracking-[0.04em] sm:tracking-[0.08em] lg:tracking-[0.12em] tabular-nums text-ink whitespace-nowrap shrink-0 transition-opacity duration-150 hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer"
+          >
+            <span
+              key={wishlistBumpKey}
+              className={
+                wishlistBumpKey > 0
+                  ? 'inline-flex items-center gap-1 animate-cart-bump'
+                  : 'inline-flex items-center gap-1'
+              }
+            >
+              <Heart
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  wishlistItems.length > 0 ? 'fill-ink text-ink' : 'text-ink'
+                }`}
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <span className="sm:hidden">({paddedWishlistCount})</span>
+              <span className="hidden sm:inline">
+                WISHLIST ({paddedWishlistCount})
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={openBag}
             aria-label={`Open shopping bag, ${items.length} items`}
-            className="inline-flex min-h-11 min-w-11 items-center justify-end text-[11px] font-medium uppercase tracking-[0.06em] min-[360px]:tracking-[0.14em] tabular-nums text-ink whitespace-nowrap shrink-0 transition-opacity duration-150 hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer"
+            className="inline-flex min-h-11 items-center justify-end pl-1.5 pr-0 text-[11px] font-medium uppercase tracking-[0.04em] sm:tracking-[0.08em] lg:tracking-[0.12em] tabular-nums text-ink whitespace-nowrap shrink-0 transition-opacity duration-150 hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer"
           >
             <span
               key={bumpKey}

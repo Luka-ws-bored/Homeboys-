@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Heart } from 'lucide-react';
 import {
   useEffect,
   useRef,
@@ -11,6 +11,7 @@ import { FadeImage } from '../components/FadeImage';
 import { ProductCard } from '../components/ProductCard';
 import { SlidingText } from '../components/SlidingText';
 import { useBag } from '../context/BagContext';
+import { useWishlist } from '../context/WishlistContext';
 import { repository } from '../data/repository';
 import { formatNaira } from '../lib/money';
 import { buildSingleItemWhatsAppUrl } from '../lib/whatsapp';
@@ -19,6 +20,11 @@ import type { Product } from '../types';
 export function ProductPage() {
   const { slug } = useParams<{ slug: string }>();
   const { addItem, removeItem, hasItem, openBag } = useBag();
+  const {
+    hasItem: hasWishlistItem,
+    toggleItem: toggleWishlistItem,
+    openWishlist,
+  } = useWishlist();
 
   const [product, setProduct] = useState<Product | null>(null);
   const [related, setRelated] = useState<Product[]>([]);
@@ -173,6 +179,7 @@ export function ProductPage() {
       : [product.imageUrl];
   const totalImages = images.length;
   const inBag = hasItem(product.id);
+  const inWishlist = hasWishlistItem(product.id);
   const isSold = product.status === 'Sold';
   const isReserved = product.status === 'Reserved';
   const isUnavailable = isSold || isReserved;
@@ -388,13 +395,13 @@ export function ProductPage() {
               ) : (
                 <>
                   {inBag ? (
-                    <div className="space-y-6 pb-3">
+                    <div className="animate-panel-enter space-y-3 pb-2">
                       <button
                         type="button"
                         onClick={openBag}
-                        className="inline-flex min-h-12 w-full items-center justify-center bg-surface-alt px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-80 cursor-pointer"
+                        className="inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85 cursor-pointer"
                       >
-                        In your bag
+                        Check Bag
                       </button>
                       <button
                         type="button"
@@ -424,6 +431,36 @@ export function ProductPage() {
                   </a>
                 </>
               )}
+
+              <div className="flex items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => toggleWishlistItem(product)}
+                  aria-pressed={inWishlist}
+                  className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 border px-4 py-2.5 text-xs font-medium transition-colors duration-150 cursor-pointer ${
+                    inWishlist
+                      ? 'border-ink bg-surface-alt text-ink'
+                      : 'border-line bg-surface text-ink hover:border-ink'
+                  }`}
+                >
+                  <Heart
+                    className={`h-3.5 w-3.5 ${inWishlist ? 'fill-ink text-ink' : 'text-ink'}`}
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                  <span>{inWishlist ? 'Saved to wishlist' : 'Save for later'}</span>
+                </button>
+
+                {inWishlist && (
+                  <button
+                    type="button"
+                    onClick={openWishlist}
+                    className="animate-panel-enter inline-flex min-h-11 shrink-0 items-center justify-center border border-line bg-surface px-4 py-2.5 text-xs font-normal text-ink transition-opacity duration-150 hover:opacity-75 cursor-pointer"
+                  >
+                    View wishlist
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Unnumbered collapsible accordions shown only when data is provided */}
@@ -446,7 +483,7 @@ export function ProductPage() {
                       />
                     </button>
                     {openAccordion === 1 && (
-                      <div className="pb-4 text-xs leading-[1.5] text-muted space-y-1.5 text-left whitespace-pre-line">
+                      <div className="animate-panel-enter pb-4 text-xs leading-[1.5] text-muted space-y-1.5 text-left whitespace-pre-line">
                         <p>{measurementsText}</p>
                       </div>
                     )}
@@ -470,7 +507,7 @@ export function ProductPage() {
                       />
                     </button>
                     {openAccordion === 2 && (
-                      <ul className="pb-4 text-xs leading-[1.5] text-muted list-disc pl-4 space-y-1 text-left">
+                      <ul className="animate-panel-enter pb-4 text-xs leading-[1.5] text-muted list-disc pl-4 space-y-1 text-left">
                         {cleanDetails.map((detail, index) => (
                           <li key={index}>{detail}</li>
                         ))}
@@ -496,7 +533,7 @@ export function ProductPage() {
                       />
                     </button>
                     {openAccordion === 3 && (
-                      <div className="pb-4 text-xs leading-[1.5] text-muted space-y-1.5 text-left whitespace-pre-line">
+                      <div className="animate-panel-enter pb-4 text-xs leading-[1.5] text-muted space-y-1.5 text-left whitespace-pre-line">
                         {fabricCareText && <p>{fabricCareText}</p>}
                         {fabricText && <p>Fabric: {fabricText}</p>}
                         {careText && <p>Care: {careText}</p>}
@@ -564,9 +601,9 @@ export function ProductPage() {
           <button
             type="button"
             onClick={openBag}
-            className="inline-flex h-11 shrink-0 items-center justify-center bg-surface-alt px-5 text-xs font-medium text-ink cursor-pointer"
+            className="inline-flex h-11 shrink-0 items-center justify-center bg-ink px-5 text-xs font-medium text-surface transition-opacity duration-150 hover:opacity-85 cursor-pointer"
           >
-            In your bag
+            Check Bag
           </button>
         ) : (
           <button
