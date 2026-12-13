@@ -103,7 +103,7 @@ function getPaystackSecretKey(env: ServerEnv): string | null {
 }
 
 function getWebhookSigningSecret(env: ServerEnv): string | null {
-  const secret = (env.Webhook_signing_secret || '').trim();
+  const secret = (env.Webhook_signing_secret || env.Test_secret_key || '').trim();
   return secret.length > 0 ? secret : null;
 }
 
@@ -295,37 +295,44 @@ async function flagOrderResolutionRequired(
   );
 }
 
-async function computeHmacSha512Hex(
+function parseHexBytes(hex: string): Uint8Array | null {
+  const clean = hex.trim();
+  if (!/^[0-9a-fA-F]{128}$/.test(clean)) {
+    return null;
+  }
+  const bytes = new Uint8Array(64);
+  for (let i = 0; i < 64; i += 1) {
+    bytes[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+async function verifyHmacSha512Signature(
   secret: string,
   rawBytes: Uint8Array,
-): Promise<string> {
+  signatureHex: string,
+): Promise<boolean> {
+  const signatureBytes = parseHexBytes(signatureHex);
+  if (!signatureBytes) {
+    return false;
+  }
+
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     'raw',
     encoder.encode(secret),
     { name: 'HMAC', hash: 'SHA-512' },
     false,
-    ['sign'],
+    ['verify'],
   );
-  const copy = new Uint8Array(rawBytes.byteLength);
-  copy.set(rawBytes);
-  const signatureBuffer = await crypto.subtle.sign('HMAC', key, copy);
-  return Array.from(new Uint8Array(signatureBuffer), (b) =>
-    b.toString(16).padStart(2, '0'),
-  ).join('');
-}
 
-function timingSafeHexEqual(expectedHex: string, receivedHex: string): boolean {
-  const a = expectedHex.trim().toLowerCase();
-  const b = receivedHex.trim().toLowerCase();
-  if (a.length === 0 || a.length !== b.length) {
-    return false;
-  }
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
+  const payloadCopy = new Uint8Array(rawBytes.byteLength);
+  payloadCopy.set(rawBytes);
+
+  const sigCopy = new Uint8Array(signatureBytes.byteLength);
+  sigCopy.set(signatureBytes);
+
+  return crypto.subtle.verify('HMAC', key, sigCopy, payloadCopy);
 }
 
 function validateBuyerInput(rawBody: unknown):
@@ -700,8 +707,12 @@ async function handlePaystackWebhook(
   }
 
   const rawBytes = new Uint8Array(await request.arrayBuffer());
-  const expectedSignature = await computeHmacSha512Hex(webhookSecret, rawBytes);
-  if (!timingSafeHexEqual(expectedSignature, signatureHeader)) {
+  const isValidSignature = await verifyHmacSha512Signature(
+    webhookSecret,
+    rawBytes,
+    signatureHeader,
+  );
+  if (!isValidSignature) {
     return jsonResponse({ error: 'Invalid webhook signature.' }, 401);
   }
 
@@ -765,7 +776,12 @@ async function handlePaystackWebhook(
     );
   }
 
-  if (tx.status !== 'success' || tx.currency !== 'NGN' || tx.reference !== reference) {
+  const txCurrency = String(tx.currency ?? '').trim().toUpperCase();
+  if (
+    tx.status !== 'success' ||
+    txCurrency !== 'NGN' ||
+    tx.reference !== reference
+  ) {
     return jsonResponse({ received: true, verified: false }, 200);
   }
 
@@ -790,11 +806,23 @@ async function handlePaystackWebhook(
     return jsonResponse({ received: true, already_confirmed: true }, 200);
   }
 
+  if (
+    normalizedOrderStatus === 'cancelled' ||
+    normalizedOrderStatus === 'failed' ||
+    normalizedOrderStatus === 'refunded'
+  ) {
+    await flagOrderResolutionRequired(supabaseConfig, order.order_reference);
+    return jsonResponse({ received: true, resolution_required: true }, 200);
+  }
+
   const expectedKobo = nairaToKobo(Math.round(Number(order.amount_ngn)));
-  const paidKobo = Math.round(Number(tx.amount));
+  const rawPaidAmount = Number(tx.amount);
+  const paidKobo = Math.round(rawPaidAmount);
   if (
     !Number.isFinite(expectedKobo) ||
     expectedKobo <= 0 ||
+    !Number.isInteger(rawPaidAmount) ||
+    paidKobo <= 0 ||
     paidKobo !== expectedKobo
   ) {
     await flagOrderResolutionRequired(supabaseConfig, order.order_reference);
@@ -832,6 +860,27 @@ async function handlePaystackWebhook(
       { error: 'Database confirmation failed.' },
       500,
     );
+  }
+
+  const rpcPayload = (await rpcRes.json().catch(() => null)) as
+    | Record<string, unknown>
+    | boolean
+    | null;
+  if (rpcPayload && typeof rpcPayload === 'object') {
+    const rpcStatus = String(rpcPayload.status ?? '').trim().toLowerCase();
+    const needsResolution =
+      rpcPayload.resolution_required === true ||
+      rpcStatus === 'resolution_required' ||
+      rpcPayload.conflict === true ||
+      (rpcPayload.confirmed === false && rpcPayload.already_confirmed !== true) ||
+      (rpcPayload.ok === false && rpcPayload.already_confirmed !== true);
+    if (needsResolution) {
+      await flagOrderResolutionRequired(supabaseConfig, order.order_reference);
+      return jsonResponse({ received: true, resolution_required: true }, 200);
+    }
+  } else if (rpcPayload === false) {
+    await flagOrderResolutionRequired(supabaseConfig, order.order_reference);
+    return jsonResponse({ received: true, resolution_required: true }, 200);
   }
 
   return jsonResponse({ received: true, confirmed: true }, 200);

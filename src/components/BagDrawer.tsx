@@ -143,7 +143,7 @@ export function BagDrawer() {
             </div>
           )}
 
-          {items.length === 0 ? (
+          {items.length === 0 && unavailableItems.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center py-16 text-center">
               <p className="text-sm font-normal text-footer-muted">
                 Your bag is empty.
@@ -156,7 +156,7 @@ export function BagDrawer() {
                 Browse all pieces
               </Link>
             </div>
-          ) : (
+          ) : items.length > 0 ? (
             <ul className="divide-y divide-hairline-dark">
               {items.map((item) => (
                 <li key={item.id} className="flex gap-4 py-4">
@@ -208,7 +208,7 @@ export function BagDrawer() {
                 </li>
               ))}
             </ul>
-          )}
+          ) : null}
         </div>
 
         <div className="border-t border-hairline-dark px-5 sm:px-6 pt-6 pb-6">
