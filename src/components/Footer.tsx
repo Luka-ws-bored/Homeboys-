@@ -104,12 +104,18 @@ export function Footer() {
                 ))}
               </ul>
               <div className="mt-4">
-                <a
-                  href={`mailto:${SUPPORT_EMAIL}`}
-                  className="inline-flex min-h-11 items-center text-xs font-normal text-footer-muted transition-opacity duration-150 hover:text-footer-text whitespace-nowrap"
-                >
-                  {`Support: ${SUPPORT_EMAIL}`}
-                </a>
+                {SUPPORT_EMAIL.includes('@') ? (
+                  <a
+                    href={`mailto:${SUPPORT_EMAIL}`}
+                    className="inline-flex min-h-11 items-center text-xs font-normal text-footer-muted transition-opacity duration-150 hover:text-footer-text whitespace-nowrap"
+                  >
+                    {`Support: ${SUPPORT_EMAIL}`}
+                  </a>
+                ) : (
+                  <span className="inline-flex min-h-11 items-center text-xs font-normal text-footer-muted whitespace-nowrap">
+                    {`Support: ${SUPPORT_EMAIL}`}
+                  </span>
+                )}
               </div>
             </div>
           </div>

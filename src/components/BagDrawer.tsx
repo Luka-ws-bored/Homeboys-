@@ -7,7 +7,14 @@ import { buildWhatsAppClaimUrl } from '../lib/whatsapp';
 import { FadeImage } from './FadeImage';
 
 export function BagDrawer() {
-  const { items, isBagOpen, closeBag, removeItem, totalNaira } = useBag();
+  const {
+    items,
+    unavailableItems,
+    isBagOpen,
+    closeBag,
+    removeItem,
+    totalNaira,
+  } = useBag();
   const [isVisible, setIsVisible] = useState(isBagOpen);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -106,6 +113,36 @@ export function BagDrawer() {
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 sm:px-6 pt-4 pb-6">
+          {unavailableItems.length > 0 && (
+            <div className="mb-4 border border-hairline-dark p-3 text-left">
+              <p className="text-xs font-medium uppercase tracking-[0.14em] text-footer-text">
+                No longer available
+              </p>
+              <ul className="mt-2 divide-y divide-hairline-dark">
+                {unavailableItems.map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex items-center justify-between gap-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-footer-text">{item.name}</p>
+                      <p className="text-[11px] uppercase tracking-[0.12em] text-footer-muted">
+                        {item.status === 'Reserved' ? 'Reserved' : 'Sold'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeItem(item.id)}
+                      className="inline-flex min-h-11 shrink-0 items-center px-2 text-xs text-footer-muted underline underline-offset-4 hover:text-footer-text cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {items.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center py-16 text-center">
               <p className="text-sm font-normal text-footer-muted">

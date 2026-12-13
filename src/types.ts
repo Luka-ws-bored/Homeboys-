@@ -33,6 +33,9 @@ export interface Product {
   isUnisex?: boolean;
   isNew?: boolean;
   featuredOnHome?: boolean;
+  isSold?: boolean;
+  stockCount?: number;
+  reservedUntil?: string;
   createdAt?: string;
 }
 

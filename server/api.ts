@@ -1,0 +1,913 @@
+export interface ServerEnv {
+  Test_secret_key?: string;
+  Webhook_signing_secret?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
+  SUPABASE_URL?: string;
+  VITE_SUPABASE_URL?: string;
+  APP_URL?: string;
+}
+
+export interface SafeOrderItem {
+  product_id: string;
+  slug: string;
+  name: string;
+  price_naira: number;
+  condition: string;
+  image_url: string;
+}
+
+export interface SafeOrderStatusResponse {
+  order_reference: string;
+  status: string;
+  amount_ngn: number;
+  items: SafeOrderItem[];
+  paid_at: string | null;
+  reserved_until: string | null;
+  resolution_required: boolean;
+}
+
+interface SupabaseProductRecord {
+  id: string;
+  slug: string;
+  name: string;
+  price_naira: number | string;
+  condition: string | null;
+  status?: string | null;
+  is_sold?: boolean | null;
+  stock_count?: number | string | null;
+  reserved_until?: string | null;
+  image_url?: string | null;
+}
+
+interface SupabaseOrderRecord {
+  id?: string;
+  order_reference: string;
+  status: string;
+  amount_ngn: number | string;
+  items?: unknown;
+  paid_at?: string | null;
+  reserved_until?: string | null;
+  resolution_required?: boolean | null;
+}
+
+const DELIVERY_ZONE_ALLOWLIST = new Map<string, string>([
+  ['lagos_island', 'Lagos Island'],
+  ['lagos island', 'Lagos Island'],
+  ['lagos_mainland', 'Lagos Mainland'],
+  ['lagos mainland', 'Lagos Mainland'],
+  ['nationwide', 'Outside Lagos (Nationwide)'],
+  ['outside lagos (nationwide)', 'Outside Lagos (Nationwide)'],
+  ['outside_lagos', 'Outside Lagos (Nationwide)'],
+]);
+
+const HOLD_WINDOW_MINUTES = 15;
+const MAX_CHECKOUT_ITEMS = 25;
+
+export function nairaToKobo(amountNgn: number): number {
+  if (!Number.isFinite(amountNgn)) return 0;
+  return Math.round(amountNgn * 100);
+}
+
+export function koboToNaira(amountKobo: number): number {
+  if (!Number.isFinite(amountKobo)) return 0;
+  return Math.round(amountKobo / 100);
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function getSupabaseConfig(env: ServerEnv): {
+  supabaseUrl: string;
+  serviceRoleKey: string;
+} | null {
+  const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!supabaseUrl || !serviceRoleKey) {
+    return null;
+  }
+  return { supabaseUrl, serviceRoleKey };
+}
+
+function getPaystackSecretKey(env: ServerEnv): string | null {
+  const key = (env.Test_secret_key || '').trim();
+  return key.length > 0 ? key : null;
+}
+
+function getWebhookSigningSecret(env: ServerEnv): string | null {
+  const secret = (env.Webhook_signing_secret || '').trim();
+  return secret.length > 0 ? secret : null;
+}
+
+function generateOrderReference(): string {
+  const bytes = new Uint8Array(5);
+  crypto.getRandomValues(bytes);
+  const randomHex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+  const timePart = Date.now().toString(36).toUpperCase();
+  return `HB-${timePart}-${randomHex}`;
+}
+
+function resolveCallbackOrigin(request: Request, env: ServerEnv): string {
+  const appUrl = (env.APP_URL || '').trim();
+  if (appUrl) {
+    try {
+      const parsed = new URL(appUrl);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through to request URL origin
+    }
+  }
+  return new URL(request.url).origin;
+}
+
+async function supabaseRestFetch(
+  config: { supabaseUrl: string; serviceRoleKey: string },
+  pathAndQuery: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set('apikey', config.serviceRoleKey);
+  headers.set('Authorization', `Bearer ${config.serviceRoleKey}`);
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  return fetch(`${config.supabaseUrl}/rest/v1/${pathAndQuery}`, {
+    ...init,
+    headers,
+  });
+}
+
+function extractItemProductIds(itemsField: unknown): string[] {
+  if (!Array.isArray(itemsField)) return [];
+  const ids: string[] = [];
+  for (const entry of itemsField) {
+    if (typeof entry === 'string' && entry.trim()) {
+      ids.push(entry.trim());
+    } else if (entry && typeof entry === 'object') {
+      const record = entry as Record<string, unknown>;
+      const candidate =
+        record.product_id ?? record.productId ?? record.id ?? null;
+      if (typeof candidate === 'string' && candidate.trim()) {
+        ids.push(candidate.trim());
+      }
+    }
+  }
+  return ids;
+}
+
+function normalizeSafeOrderItems(itemsField: unknown): SafeOrderItem[] {
+  if (!Array.isArray(itemsField)) return [];
+  const list: SafeOrderItem[] = [];
+  for (const entry of itemsField) {
+    if (!entry || typeof entry !== 'object') continue;
+    const row = entry as Record<string, unknown>;
+    const productId = String(
+      row.product_id ?? row.productId ?? row.id ?? '',
+    ).trim();
+    const slug = String(row.slug ?? '').trim();
+    const name = String(row.name ?? 'Archive piece').trim();
+    const priceNaira = Math.max(
+      0,
+      Math.round(Number(row.price_naira ?? row.priceNaira ?? 0) || 0),
+    );
+    const condition = String(row.condition ?? 'Gently Worn').trim();
+    const imageUrl = String(row.image_url ?? row.imageUrl ?? '').trim();
+    list.push({
+      product_id: productId,
+      slug,
+      name,
+      price_naira: priceNaira,
+      condition,
+      image_url: imageUrl,
+    });
+  }
+  return list;
+}
+
+function isProductRowSold(row: SupabaseProductRecord): boolean {
+  if (row.is_sold === true) return true;
+  if (row.stock_count !== null && row.stock_count !== undefined) {
+    const count = Number(row.stock_count);
+    if (Number.isFinite(count) && count <= 0) return true;
+  }
+  return String(row.status ?? '').trim().toLowerCase() === 'sold';
+}
+
+function isProductRowReserved(row: SupabaseProductRecord): boolean {
+  if (String(row.status ?? '').trim().toLowerCase() === 'reserved') {
+    return true;
+  }
+  if (typeof row.reserved_until === 'string' && row.reserved_until.trim()) {
+    const expires = Date.parse(row.reserved_until);
+    if (Number.isFinite(expires) && expires > Date.now()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseMissingColumnFromPostgrestError(
+  message: string,
+): string | null {
+  const match = /Could not find the '([^']+)' column/i.exec(message);
+  return match?.[1] ?? null;
+}
+
+async function insertPendingOrderResilient(
+  config: { supabaseUrl: string; serviceRoleKey: string },
+  payload: Record<string, unknown>,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const workingPayload = { ...payload };
+  const coreKeys = new Set([
+    'order_reference',
+    'status',
+    'amount_ngn',
+    'reserved_until',
+    'items',
+  ]);
+
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const res = await supabaseRestFetch(config, 'orders', {
+      method: 'POST',
+      headers: {
+        Prefer: 'return=representation',
+      },
+      body: JSON.stringify(workingPayload),
+    });
+
+    if (res.ok) {
+      return { ok: true };
+    }
+
+    const errText = await res.text();
+    const missingColumn = parseMissingColumnFromPostgrestError(errText);
+    if (missingColumn && !coreKeys.has(missingColumn)) {
+      delete workingPayload[missingColumn];
+      continue;
+    }
+
+    return {
+      ok: false,
+      message: errText || `Supabase insert failed (${res.status}).`,
+    };
+  }
+
+  return { ok: false, message: 'Failed to create pending order record.' };
+}
+
+async function cancelPendingOrder(
+  config: { supabaseUrl: string; serviceRoleKey: string },
+  orderReference: string,
+): Promise<void> {
+  await supabaseRestFetch(
+    config,
+    `orders?order_reference=eq.${encodeURIComponent(orderReference)}&status=eq.pending`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'cancelled' }),
+    },
+  );
+}
+
+async function flagOrderResolutionRequired(
+  config: { supabaseUrl: string; serviceRoleKey: string },
+  orderReference: string,
+): Promise<void> {
+  await supabaseRestFetch(
+    config,
+    `orders?order_reference=eq.${encodeURIComponent(orderReference)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ resolution_required: true }),
+    },
+  );
+}
+
+async function computeHmacSha512Hex(
+  secret: string,
+  rawBytes: Uint8Array,
+): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-512' },
+    false,
+    ['sign'],
+  );
+  const copy = new Uint8Array(rawBytes.byteLength);
+  copy.set(rawBytes);
+  const signatureBuffer = await crypto.subtle.sign('HMAC', key, copy);
+  return Array.from(new Uint8Array(signatureBuffer), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
+function timingSafeHexEqual(expectedHex: string, receivedHex: string): boolean {
+  const a = expectedHex.trim().toLowerCase();
+  const b = receivedHex.trim().toLowerCase();
+  if (a.length === 0 || a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function validateBuyerInput(rawBody: unknown):
+  | {
+      ok: true;
+      productIds: string[];
+      buyer: {
+        name: string;
+        email: string;
+        phone: string;
+        deliveryZone: string;
+        deliveryAddress: string;
+      };
+    }
+  | { ok: false; error: string } {
+  if (!rawBody || typeof rawBody !== 'object') {
+    return { ok: false, error: 'Invalid checkout request body.' };
+  }
+
+  const body = rawBody as Record<string, unknown>;
+  const rawItems = Array.isArray(body.items)
+    ? body.items
+    : Array.isArray(body.productIds)
+      ? body.productIds
+      : [];
+
+  const extractedIds: string[] = [];
+  for (const item of rawItems) {
+    if (typeof item === 'string' && item.trim()) {
+      extractedIds.push(item.trim());
+    } else if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>;
+      const id = rec.productId ?? rec.product_id ?? rec.id;
+      if (typeof id === 'string' && id.trim()) {
+        extractedIds.push(id.trim());
+      }
+    }
+  }
+
+  const productIds = Array.from(new Set(extractedIds));
+  if (productIds.length === 0) {
+    return {
+      ok: false,
+      error: 'Select at least one available garment before checking out.',
+    };
+  }
+  if (productIds.length > MAX_CHECKOUT_ITEMS) {
+    return {
+      ok: false,
+      error: `Checkout supports up to ${MAX_CHECKOUT_ITEMS} garments per order.`,
+    };
+  }
+  for (const id of productIds) {
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) {
+      return { ok: false, error: 'Invalid garment identifier in bag.' };
+    }
+  }
+
+  const buyerSource =
+    body.buyer && typeof body.buyer === 'object'
+      ? (body.buyer as Record<string, unknown>)
+      : body;
+
+  const name = String(buyerSource.name ?? '').trim();
+  const email = String(buyerSource.email ?? '').trim().toLowerCase();
+  const phone = String(buyerSource.phone ?? '').trim();
+  const rawZone = String(buyerSource.deliveryZone ?? '')
+    .trim()
+    .toLowerCase();
+  const deliveryAddress = String(buyerSource.deliveryAddress ?? '').trim();
+
+  if (name.length < 2 || name.length > 120) {
+    return { ok: false, error: 'Enter your full name (2–120 characters).' };
+  }
+
+  if (
+    email.length > 160 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)
+  ) {
+    return { ok: false, error: 'Enter a valid email address for your receipt.' };
+  }
+
+  if (phone.length < 7 || phone.length > 25 || !/^[+\d\s()-]+$/.test(phone)) {
+    return { ok: false, error: 'Enter a valid phone number for delivery.' };
+  }
+
+  const deliveryZone = DELIVERY_ZONE_ALLOWLIST.get(rawZone);
+  if (!deliveryZone) {
+    return {
+      ok: false,
+      error: 'Choose a valid delivery zone (Lagos or Nationwide).',
+    };
+  }
+
+  if (deliveryAddress.length < 5 || deliveryAddress.length > 400) {
+    return {
+      ok: false,
+      error: 'Enter a complete delivery street address and landmark.',
+    };
+  }
+
+  return {
+    ok: true,
+    productIds,
+    buyer: {
+      name,
+      email,
+      phone,
+      deliveryZone,
+      deliveryAddress,
+    },
+  };
+}
+
+async function handleCheckoutInit(
+  request: Request,
+  env: ServerEnv,
+): Promise<Response> {
+  const supabaseConfig = getSupabaseConfig(env);
+  const paystackSecretKey = getPaystackSecretKey(env);
+  if (!supabaseConfig || !paystackSecretKey) {
+    return jsonResponse(
+      {
+        error:
+          'Server checkout configuration is incomplete. Set SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL, and Test_secret_key.',
+      },
+      500,
+    );
+  }
+
+  let parsedBody: unknown;
+  try {
+    parsedBody = await request.json();
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+  }
+
+  const validation = validateBuyerInput(parsedBody);
+  if (!validation.ok) {
+    return jsonResponse({ error: validation.error }, 400);
+  }
+
+  const { productIds, buyer } = validation;
+  const inClause = productIds.map((id) => `"${id}"`).join(',');
+
+  const productsRes = await supabaseRestFetch(
+    supabaseConfig,
+    `products?select=*&id=in.(${encodeURIComponent(inClause)})`,
+    { method: 'GET' },
+  );
+
+  if (!productsRes.ok) {
+    return jsonResponse(
+      { error: 'Could not verify garments with inventory database.' },
+      502,
+    );
+  }
+
+  const productRows = (await productsRes.json()) as SupabaseProductRecord[];
+  const productById = new Map(productRows.map((row) => [row.id, row]));
+
+  const missingIds = productIds.filter((id) => !productById.has(id));
+  if (missingIds.length > 0) {
+    return jsonResponse(
+      {
+        error: 'One or more garments in your bag could not be found.',
+        unavailableItems: missingIds.map((id) => ({
+          id,
+          name: 'Archive garment',
+          reason: 'missing',
+        })),
+      },
+      404,
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const activeOrdersRes = await supabaseRestFetch(
+    supabaseConfig,
+    `orders?select=order_reference,status,reserved_until,items&status=eq.pending&reserved_until=gt.${encodeURIComponent(nowIso)}`,
+    { method: 'GET' },
+  );
+
+  if (!activeOrdersRes.ok) {
+    return jsonResponse(
+      { error: 'Could not verify active garment holds.' },
+      502,
+    );
+  }
+
+  const activeOrders = (await activeOrdersRes.json()) as SupabaseOrderRecord[];
+  const heldProductIds = new Set<string>();
+  for (const order of activeOrders) {
+    for (const heldId of extractItemProductIds(order.items)) {
+      heldProductIds.add(heldId);
+    }
+  }
+
+  const unavailableItems: Array<{
+    id: string;
+    name: string;
+    reason: 'sold' | 'reserved';
+  }> = [];
+
+  for (const id of productIds) {
+    const product = productById.get(id)!;
+    if (isProductRowSold(product)) {
+      unavailableItems.push({
+        id: product.id,
+        name: product.name,
+        reason: 'sold',
+      });
+    } else if (isProductRowReserved(product) || heldProductIds.has(id)) {
+      unavailableItems.push({
+        id: product.id,
+        name: product.name,
+        reason: 'reserved',
+      });
+    }
+  }
+
+  if (unavailableItems.length > 0) {
+    return jsonResponse(
+      {
+        error:
+          'One or more one-of-one garments are already sold or held in another active checkout.',
+        unavailableItems,
+      },
+      409,
+    );
+  }
+
+  const orderedProducts = productIds.map((id) => productById.get(id)!);
+  let amountNgn = 0;
+  const orderItems: SafeOrderItem[] = [];
+
+  for (const product of orderedProducts) {
+    const unitPriceNaira = Math.round(Number(product.price_naira));
+    if (!Number.isFinite(unitPriceNaira) || unitPriceNaira <= 0) {
+      return jsonResponse(
+        { error: `Invalid price configured for ${product.name}.` },
+        500,
+      );
+    }
+    amountNgn += unitPriceNaira;
+    orderItems.push({
+      product_id: product.id,
+      slug: product.slug,
+      name: product.name,
+      price_naira: unitPriceNaira,
+      condition: product.condition ?? 'Gently Worn',
+      image_url: product.image_url ?? '',
+    });
+  }
+
+  const orderReference = generateOrderReference();
+  const reservedUntil = new Date(
+    Date.now() + HOLD_WINDOW_MINUTES * 60 * 1000,
+  ).toISOString();
+
+  const insertResult = await insertPendingOrderResilient(supabaseConfig, {
+    order_reference: orderReference,
+    status: 'pending',
+    amount_ngn: amountNgn,
+    reserved_until: reservedUntil,
+    items: orderItems,
+    buyer_name: buyer.name,
+    buyer_email: buyer.email,
+    buyer_phone: buyer.phone,
+    delivery_zone: buyer.deliveryZone,
+    delivery_address: buyer.deliveryAddress,
+  });
+
+  if (!insertResult.ok) {
+    return jsonResponse(
+      { error: 'Unable to reserve garments right now. Please try again.' },
+      502,
+    );
+  }
+
+  const origin = resolveCallbackOrigin(request, env);
+  const callbackUrl = `${origin}/checkout?reference=${encodeURIComponent(orderReference)}`;
+
+  let paystackRes: Response;
+  try {
+    paystackRes = await fetch('https://api.paystack.co/transaction/initialize', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${paystackSecretKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email: buyer.email,
+        amount: nairaToKobo(amountNgn),
+        currency: 'NGN',
+        reference: orderReference,
+        callback_url: callbackUrl,
+        metadata: {
+          order_reference: orderReference,
+          buyer_name: buyer.name,
+          buyer_phone: buyer.phone,
+          delivery_zone: buyer.deliveryZone,
+          delivery_address: buyer.deliveryAddress,
+          shipping_note: 'Confirmed with studio',
+          items: orderItems,
+        },
+      }),
+    });
+  } catch {
+    await cancelPendingOrder(supabaseConfig, orderReference);
+    return jsonResponse(
+      { error: 'Could not reach Paystack to initialize checkout.' },
+      502,
+    );
+  }
+
+  const paystackPayload = (await paystackRes.json().catch(() => null)) as {
+    status?: boolean;
+    message?: string;
+    data?: {
+      authorization_url?: string;
+      access_code?: string;
+      reference?: string;
+    };
+  } | null;
+
+  if (
+    !paystackRes.ok ||
+    !paystackPayload?.status ||
+    !paystackPayload.data?.authorization_url
+  ) {
+    await cancelPendingOrder(supabaseConfig, orderReference);
+    return jsonResponse(
+      {
+        error:
+          paystackPayload?.message ||
+          'Paystack could not initialize this transaction.',
+      },
+      502,
+    );
+  }
+
+  return jsonResponse(
+    {
+      authorization_url: paystackPayload.data.authorization_url,
+      order_reference: orderReference,
+      amount_ngn: amountNgn,
+      reserved_until: reservedUntil,
+    },
+    200,
+  );
+}
+
+async function handlePaystackWebhook(
+  request: Request,
+  env: ServerEnv,
+): Promise<Response> {
+  const webhookSecret = getWebhookSigningSecret(env);
+  const paystackSecretKey = getPaystackSecretKey(env);
+  const supabaseConfig = getSupabaseConfig(env);
+
+  if (!webhookSecret || !paystackSecretKey || !supabaseConfig) {
+    return jsonResponse(
+      { error: 'Server webhook configuration is incomplete.' },
+      500,
+    );
+  }
+
+  const signatureHeader = request.headers.get('x-paystack-signature') || '';
+  if (!signatureHeader.trim()) {
+    return jsonResponse({ error: 'Missing webhook signature.' }, 401);
+  }
+
+  const rawBytes = new Uint8Array(await request.arrayBuffer());
+  const expectedSignature = await computeHmacSha512Hex(webhookSecret, rawBytes);
+  if (!timingSafeHexEqual(expectedSignature, signatureHeader)) {
+    return jsonResponse({ error: 'Invalid webhook signature.' }, 401);
+  }
+
+  let eventPayload: {
+    event?: string;
+    data?: { reference?: string };
+  };
+  try {
+    const rawText = new TextDecoder().decode(rawBytes);
+    eventPayload = JSON.parse(rawText) as {
+      event?: string;
+      data?: { reference?: string };
+    };
+  } catch {
+    return jsonResponse({ error: 'Malformed webhook JSON payload.' }, 400);
+  }
+
+  if (eventPayload.event !== 'charge.success') {
+    return jsonResponse({ received: true, ignored: true }, 200);
+  }
+
+  const reference = String(eventPayload.data?.reference ?? '').trim();
+  if (!reference || !/^[A-Za-z0-9_-]{4,80}$/.test(reference)) {
+    return jsonResponse({ error: 'Invalid transaction reference.' }, 400);
+  }
+
+  let verifyRes: Response;
+  try {
+    verifyRes = await fetch(
+      `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${paystackSecretKey}`,
+        },
+      },
+    );
+  } catch {
+    return jsonResponse(
+      { error: 'Could not reach Paystack verification endpoint.' },
+      502,
+    );
+  }
+
+  const verifyPayload = (await verifyRes.json().catch(() => null)) as {
+    status?: boolean;
+    data?: {
+      id?: number | string;
+      status?: string;
+      currency?: string;
+      reference?: string;
+      amount?: number;
+    };
+  } | null;
+
+  const tx = verifyPayload?.data;
+  if (!verifyRes.ok || !verifyPayload?.status || !tx) {
+    return jsonResponse(
+      { error: 'Paystack verification check failed.' },
+      502,
+    );
+  }
+
+  if (tx.status !== 'success' || tx.currency !== 'NGN' || tx.reference !== reference) {
+    return jsonResponse({ received: true, verified: false }, 200);
+  }
+
+  const orderRes = await supabaseRestFetch(
+    supabaseConfig,
+    `orders?select=*&order_reference=eq.${encodeURIComponent(reference)}&limit=1`,
+    { method: 'GET' },
+  );
+
+  if (!orderRes.ok) {
+    return jsonResponse({ error: 'Failed to look up order.' }, 502);
+  }
+
+  const orders = (await orderRes.json()) as SupabaseOrderRecord[];
+  const order = orders[0];
+  if (!order) {
+    return jsonResponse({ received: true, order_found: false }, 200);
+  }
+
+  const normalizedOrderStatus = String(order.status ?? '').trim().toLowerCase();
+  if (normalizedOrderStatus === 'paid' || normalizedOrderStatus === 'confirmed') {
+    return jsonResponse({ received: true, already_confirmed: true }, 200);
+  }
+
+  const expectedKobo = nairaToKobo(Math.round(Number(order.amount_ngn)));
+  const paidKobo = Math.round(Number(tx.amount));
+  if (
+    !Number.isFinite(expectedKobo) ||
+    expectedKobo <= 0 ||
+    paidKobo !== expectedKobo
+  ) {
+    await flagOrderResolutionRequired(supabaseConfig, order.order_reference);
+    return jsonResponse({ received: true, resolution_required: true }, 200);
+  }
+
+  const rpcRes = await supabaseRestFetch(
+    supabaseConfig,
+    'rpc/confirm_order_and_lock_stock',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_order_reference: order.order_reference,
+        p_provider_tx_id: String(tx.id ?? tx.reference),
+        p_paid_amount_ngn: koboToNaira(paidKobo),
+      }),
+    },
+  );
+
+  if (!rpcRes.ok) {
+    const rpcErrText = await rpcRes.text();
+    const lowerErr = rpcErrText.toLowerCase();
+    if (
+      rpcRes.status === 409 ||
+      lowerErr.includes('sold') ||
+      lowerErr.includes('stock') ||
+      lowerErr.includes('conflict') ||
+      lowerErr.includes('unavailable')
+    ) {
+      await flagOrderResolutionRequired(supabaseConfig, order.order_reference);
+      return jsonResponse({ received: true, resolution_required: true }, 200);
+    }
+
+    return jsonResponse(
+      { error: 'Database confirmation failed.' },
+      500,
+    );
+  }
+
+  return jsonResponse({ received: true, confirmed: true }, 200);
+}
+
+async function handleGetOrderByReference(
+  reference: string,
+  env: ServerEnv,
+): Promise<Response> {
+  if (!/^[A-Za-z0-9_-]{4,80}$/.test(reference)) {
+    return jsonResponse({ error: 'Invalid order reference format.' }, 400);
+  }
+
+  const supabaseConfig = getSupabaseConfig(env);
+  if (!supabaseConfig) {
+    return jsonResponse(
+      { error: 'Server order lookup configuration is incomplete.' },
+      500,
+    );
+  }
+
+  const orderRes = await supabaseRestFetch(
+    supabaseConfig,
+    `orders?select=*&order_reference=eq.${encodeURIComponent(reference)}&limit=1`,
+    { method: 'GET' },
+  );
+
+  if (!orderRes.ok) {
+    return jsonResponse({ error: 'Could not retrieve order status.' }, 502);
+  }
+
+  const orders = (await orderRes.json()) as SupabaseOrderRecord[];
+  const row = orders[0];
+  if (!row) {
+    return jsonResponse({ error: 'Order not found.' }, 404);
+  }
+
+  const safeResponse: SafeOrderStatusResponse = {
+    order_reference: row.order_reference,
+    status: row.status,
+    amount_ngn: Math.max(0, Math.round(Number(row.amount_ngn) || 0)),
+    items: normalizeSafeOrderItems(row.items),
+    paid_at: row.paid_at ?? null,
+    reserved_until: row.reserved_until ?? null,
+    resolution_required: Boolean(row.resolution_required),
+  };
+
+  return jsonResponse(safeResponse, 200);
+}
+
+export async function handleApiRequest(
+  request: Request,
+  env: ServerEnv,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const pathname = url.pathname.replace(/\/+$/, '') || '/';
+  const method = request.method.toUpperCase();
+
+  if (method === 'POST' && pathname === '/api/checkout/init') {
+    return handleCheckoutInit(request, env);
+  }
+
+  if (
+    method === 'POST' &&
+    (pathname === '/api/webhooks/paystack' ||
+      pathname === '/api/webhooks/payment')
+  ) {
+    return handlePaystackWebhook(request, env);
+  }
+
+  if (method === 'GET' && pathname.startsWith('/api/orders/')) {
+    const reference = decodeURIComponent(
+      pathname.slice('/api/orders/'.length),
+    ).trim();
+    return handleGetOrderByReference(reference, env);
+  }
+
+  return jsonResponse({ error: 'API route not found.' }, 404);
+}

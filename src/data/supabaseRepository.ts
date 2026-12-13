@@ -35,6 +35,9 @@ interface SupabaseProductRow {
   fit_and_measurements: string | null;
   details: string[] | string | null;
   fabric_and_care: string | null;
+  is_sold?: boolean | null;
+  stock_count?: number | string | null;
+  reserved_until?: string | null;
   created_at: string | null;
 }
 
@@ -156,6 +159,25 @@ function normalizeStatusValue(raw: string): ProductStatus {
 function mapProductRow(row: SupabaseProductRow): Product {
   const imageUrl = sanitizeImageUrl(row.image_url);
   const showOnHome = Boolean(row.show_on_homepage);
+  const stockCount =
+    row.stock_count !== null && row.stock_count !== undefined
+      ? Math.max(0, Math.round(Number(row.stock_count) || 0))
+      : undefined;
+  const isSold =
+    row.is_sold === true ||
+    (stockCount !== undefined && stockCount <= 0) ||
+    normalizeStatusValue(row.status ?? '') === 'Sold';
+  const hasActiveHold =
+    typeof row.reserved_until === 'string' &&
+    row.reserved_until.trim().length > 0 &&
+    Number.isFinite(Date.parse(row.reserved_until)) &&
+    Date.parse(row.reserved_until) > Date.now();
+  const status: ProductStatus = isSold
+    ? 'Sold'
+    : hasActiveHold || normalizeStatusValue(row.status ?? '') === 'Reserved'
+      ? 'Reserved'
+      : 'Available';
+
   return {
     id: row.id,
     slug: row.slug,
@@ -165,7 +187,7 @@ function mapProductRow(row: SupabaseProductRow): Product {
     condition: normalizeConditionValue(row.condition ?? ''),
     audience: normalizeAudienceValue(row.audience ?? ''),
     category: normalizeCategoryValue(row.category ?? ''),
-    status: normalizeStatusValue(row.status ?? ''),
+    status,
     imageUrl,
     images: imageUrl ? [imageUrl] : [],
     size: 'One of one',
@@ -174,6 +196,9 @@ function mapProductRow(row: SupabaseProductRow): Product {
     fabricCare: cleanOptionalText(row.fabric_and_care),
     featuredOnHome: showOnHome,
     isNew: showOnHome,
+    isSold,
+    stockCount,
+    reservedUntil: row.reserved_until ?? undefined,
     createdAt: row.created_at ?? undefined,
   };
 }
@@ -207,9 +232,7 @@ async function fetchAllProducts(): Promise<Product[]> {
   const client = requireSupabase();
   const { data, error } = await client
     .from('products')
-    .select(
-      'id, slug, name, description, price_naira, condition, audience, category, status, show_on_homepage, image_url, fit_and_measurements, details, fabric_and_care, created_at',
-    )
+    .select('*')
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -327,9 +350,7 @@ export const supabaseRepository: StoreRepository = {
     const client = requireSupabase();
     const { data, error } = await client
       .from('products')
-      .select(
-        'id, slug, name, description, price_naira, condition, audience, category, status, show_on_homepage, image_url, fit_and_measurements, details, fabric_and_care, created_at',
-      )
+      .select('*')
       .eq('slug', slug)
       .maybeSingle();
 
@@ -344,9 +365,7 @@ export const supabaseRepository: StoreRepository = {
     if (!supabase) return null;
     const { data, error } = await supabase
       .from('products')
-      .select(
-        'id, slug, name, description, price_naira, condition, audience, category, status, show_on_homepage, image_url, fit_and_measurements, details, fabric_and_care, created_at',
-      )
+      .select('*')
       .eq('id', id)
       .maybeSingle();
 

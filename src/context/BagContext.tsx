@@ -19,6 +19,7 @@ const STORAGE_KEY = 'homeboys_bag_product_ids_v1';
 interface BagContextValue {
   itemIds: string[];
   items: Product[];
+  unavailableItems: Product[];
   isLoadingItems: boolean;
   isBagOpen: boolean;
   totalNaira: number;
@@ -28,6 +29,7 @@ interface BagContextValue {
   addItem: (product: Product) => boolean;
   removeItem: (productId: string) => void;
   clearBag: () => void;
+  refreshBag: () => void;
   hasItem: (productId: string) => boolean;
 }
 
@@ -50,6 +52,7 @@ function readStoredIds(): string[] {
 export function BagProvider({ children }: { children: ReactNode }) {
   const [itemIds, setItemIds] = useState<string[]>(() => readStoredIds());
   const [items, setItems] = useState<Product[]>([]);
+  const [unavailableItems, setUnavailableItems] = useState<Product[]>([]);
   const [isLoadingItems, setIsLoadingItems] = useState(false);
   const [isBagOpen, setIsBagOpen] = useState(false);
   const [repoVersion, setRepoVersion] = useState(0);
@@ -86,6 +89,7 @@ export function BagProvider({ children }: { children: ReactNode }) {
     let active = true;
     if (itemIds.length === 0) {
       setItems([]);
+      setUnavailableItems([]);
       setIsLoadingItems(false);
       return;
     }
@@ -94,16 +98,22 @@ export function BagProvider({ children }: { children: ReactNode }) {
     Promise.all(itemIds.map((id) => repository.getProductById(id)))
       .then((resolved) => {
         if (!active) return;
-        const valid = resolved.filter(
-          (item): item is Product =>
-            item !== null && item.status === 'Available',
+        const existing = resolved.filter(
+          (item): item is Product => item !== null,
         );
-        setItems(valid);
+        const available = existing.filter(
+          (item) => item.status === 'Available',
+        );
+        const unavailable = existing.filter(
+          (item) => item.status !== 'Available',
+        );
+        setItems(available);
+        setUnavailableItems(unavailable);
 
-        // Prune IDs that are no longer available or no longer exist
-        const validIds = valid.map((item) => item.id);
-        if (validIds.length !== itemIds.length) {
-          setItemIds(validIds);
+        // Prune only deleted IDs; keep Sold/Reserved IDs visible until user removes them
+        const existingIds = existing.map((item) => item.id);
+        if (existingIds.length !== itemIds.length) {
+          setItemIds(existingIds);
         }
       })
       .catch(() => {
@@ -121,16 +131,13 @@ export function BagProvider({ children }: { children: ReactNode }) {
   const openBag = useCallback(() => setIsBagOpen(true), []);
   const closeBag = useCallback(() => setIsBagOpen(false), []);
 
-  const addItem = useCallback(
-    (product: Product): boolean => {
-      if (product.status !== 'Available') {
-        return false;
-      }
-      setItemIds((prev) => (prev.includes(product.id) ? prev : [...prev, product.id]));
-      return true;
-    },
-    [],
-  );
+  const addItem = useCallback((product: Product): boolean => {
+    if (product.status !== 'Available') {
+      return false;
+    }
+    setItemIds((prev) => (prev.includes(product.id) ? prev : [...prev, product.id]));
+    return true;
+  }, []);
 
   const removeItem = useCallback((productId: string) => {
     setItemIds((prev) => prev.filter((id) => id !== productId));
@@ -138,6 +145,12 @@ export function BagProvider({ children }: { children: ReactNode }) {
 
   const clearBag = useCallback(() => {
     setItemIds([]);
+    setItems([]);
+    setUnavailableItems([]);
+  }, []);
+
+  const refreshBag = useCallback(() => {
+    setRepoVersion((v) => v + 1);
   }, []);
 
   const hasItem = useCallback(
@@ -154,6 +167,7 @@ export function BagProvider({ children }: { children: ReactNode }) {
     () => ({
       itemIds,
       items,
+      unavailableItems,
       isLoadingItems,
       isBagOpen,
       totalNaira,
@@ -163,11 +177,13 @@ export function BagProvider({ children }: { children: ReactNode }) {
       addItem,
       removeItem,
       clearBag,
+      refreshBag,
       hasItem,
     }),
     [
       itemIds,
       items,
+      unavailableItems,
       isLoadingItems,
       isBagOpen,
       totalNaira,
@@ -177,6 +193,7 @@ export function BagProvider({ children }: { children: ReactNode }) {
       addItem,
       removeItem,
       clearBag,
+      refreshBag,
       hasItem,
     ],
   );
