@@ -382,7 +382,8 @@ export function CheckoutPage() {
               {isOrderConfirmed && (
                 <div className="border border-ink bg-surface-alt p-5 space-y-2 text-sm leading-[1.5] text-ink">
                   <p className="font-medium">
-                    Payment verified and one-of-one pieces locked for you.
+                    Payment verified. These pieces are marked Sold and remain
+                    in the archive.
                   </p>
                   {formatTimestamp(orderData.paid_at) && (
                     <p className="text-xs text-muted">
@@ -490,6 +491,11 @@ export function CheckoutPage() {
                           <p className="font-[family-name:var(--font-display)] text-sm font-normal text-ink">
                             {item.name}
                           </p>
+                          {isOrderConfirmed && (
+                            <p className="mt-1 text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
+                              Sold
+                            </p>
+                          )}
                           <p className="mt-1 text-xs text-muted">
                             Condition: {item.condition}
                           </p>

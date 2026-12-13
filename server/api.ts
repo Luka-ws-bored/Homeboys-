@@ -358,6 +358,97 @@ async function flagOrderResolutionRequired(
   );
 }
 
+async function markOrderPaidAndProductsSold(
+  config: { supabaseUrl: string; serviceRoleKey: string },
+  order: SupabaseOrderRecord,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const productIds = Array.from(new Set(extractItemProductIds(order.items)));
+  if (productIds.length === 0) {
+    return { ok: false, message: 'Order does not contain product IDs.' };
+  }
+
+  const paidAt = order.paid_at || new Date().toISOString();
+  const orderRes = await supabaseRestFetch(
+    config,
+    `orders?order_reference=eq.${encodeURIComponent(order.order_reference)}&status=in.(pending,paid,confirmed)`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        status: 'paid',
+        paid_at: paidAt,
+        reserved_until: null,
+      }),
+    },
+  );
+  if (!orderRes.ok) {
+    return { ok: false, message: 'Could not persist paid order status.' };
+  }
+
+  const updatedOrders = (await orderRes.json().catch(() => null)) as
+    | Array<{ order_reference?: string; status?: string; paid_at?: string | null }>
+    | null;
+  if (
+    !Array.isArray(updatedOrders) ||
+    !updatedOrders.some(
+      (row) =>
+        row.order_reference === order.order_reference &&
+        row.status === 'paid' &&
+        Boolean(row.paid_at),
+    )
+  ) {
+    return { ok: false, message: 'Paid order state was not confirmed.' };
+  }
+
+  const productFilter = encodeURIComponent(`("${productIds.join('","')}")`);
+  const productsRes = await supabaseRestFetch(
+    config,
+    `products?id=in.${productFilter}`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        status: 'Sold',
+        is_sold: true,
+        stock_count: 0,
+        reserved_until: null,
+      }),
+    },
+  );
+  if (!productsRes.ok) {
+    return { ok: false, message: 'Could not persist sold product state.' };
+  }
+
+  const updatedProducts = (await productsRes.json().catch(() => null)) as
+    | Array<{
+        id?: string;
+        status?: string;
+        is_sold?: boolean;
+        stock_count?: number | string | null;
+        reserved_until?: string | null;
+      }>
+    | null;
+  const soldProductIds = new Set(
+    Array.isArray(updatedProducts)
+      ? updatedProducts
+          .filter(
+            (row) =>
+              row.status === 'Sold' &&
+              row.is_sold === true &&
+              Number(row.stock_count) === 0 &&
+              row.reserved_until === null,
+          )
+          .map((row) => row.id)
+          .filter((id): id is string => typeof id === 'string')
+      : [],
+  );
+  if (!productIds.every((id) => soldProductIds.has(id))) {
+    return { ok: false, message: 'Sold product state was not confirmed.' };
+  }
+
+  return { ok: true };
+}
+
 function parseHexBytes(hex: string): Uint8Array | null {
   const clean = hex.trim();
   if (!/^[0-9a-fA-F]{128}$/.test(clean)) {
@@ -866,10 +957,6 @@ async function handlePaystackWebhook(
   }
 
   const normalizedOrderStatus = String(order.status ?? '').trim().toLowerCase();
-  if (normalizedOrderStatus === 'paid' || normalizedOrderStatus === 'confirmed') {
-    return jsonResponse({ received: true, already_confirmed: true }, 200);
-  }
-
   if (
     normalizedOrderStatus === 'cancelled' ||
     normalizedOrderStatus === 'failed' ||
@@ -879,6 +966,8 @@ async function handlePaystackWebhook(
     return jsonResponse({ received: true, resolution_required: true }, 200);
   }
 
+  const isAlreadyConfirmed =
+    normalizedOrderStatus === 'paid' || normalizedOrderStatus === 'confirmed';
   const expectedKobo = nairaToKobo(Math.round(Number(order.amount_ngn)));
   const rawPaidAmount = Number(tx.amount);
   const paidKobo = Math.round(rawPaidAmount);
@@ -891,6 +980,17 @@ async function handlePaystackWebhook(
   ) {
     await flagOrderResolutionRequired(supabaseConfig, order.order_reference);
     return jsonResponse({ received: true, resolution_required: true }, 200);
+  }
+
+  if (isAlreadyConfirmed) {
+    const syncResult = await markOrderPaidAndProductsSold(
+      supabaseConfig,
+      order,
+    );
+    if (!syncResult.ok) {
+      return jsonResponse({ error: syncResult.message }, 500);
+    }
+    return jsonResponse({ received: true, already_confirmed: true }, 200);
   }
 
   const rpcRes = await supabaseRestFetch(
@@ -945,6 +1045,11 @@ async function handlePaystackWebhook(
   } else if (rpcPayload === false) {
     await flagOrderResolutionRequired(supabaseConfig, order.order_reference);
     return jsonResponse({ received: true, resolution_required: true }, 200);
+  }
+
+  const syncResult = await markOrderPaidAndProductsSold(supabaseConfig, order);
+  if (!syncResult.ok) {
+    return jsonResponse({ error: syncResult.message }, 500);
   }
 
   return jsonResponse({ received: true, confirmed: true }, 200);
