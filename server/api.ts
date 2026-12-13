@@ -287,6 +287,7 @@ async function insertPendingOrderResilient(
     'amount_ngn',
     'reserved_until',
     'items',
+    'provider',
   ]);
   const columnFallbackMap: Record<string, string> = {
     buyer_name: 'customer_name',
@@ -658,6 +659,7 @@ async function handleCheckoutInit(
   const insertResult = await insertPendingOrderResilient(supabaseConfig, {
     order_reference: orderReference,
     status: 'pending',
+    provider: 'paystack',
     amount_ngn: amountNgn,
     reserved_until: reservedUntil,
     items: orderItems,
