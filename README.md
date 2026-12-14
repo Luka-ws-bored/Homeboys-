@@ -26,7 +26,7 @@ The static bundle is generated in `dist/`. Cloudflare static hosting serves `ind
 
 ## Wishlist Alert and Contest API
 
-Apply `supabase/migrations/20261213000000_wishlist_alerts_and_contests.sql` to the Supabase database. The routes use the server-only `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; never expose the service-role key to the browser. The client must generate and persist a random UUID as its `wishlist_id` and register each saved/removed garment with the items route. A wishlist ID identifies an anonymous browser wishlist, not an authenticated account.
+Apply `supabase/migrations/20261213000000_wishlist_alerts_and_contests.sql`, `supabase/migrations/20261214000000_wishlist_bidding.sql`, and `supabase/migrations/20261214220000_wishlist_bid_runner_up_fallback.sql` to the Supabase database, in that order. The routes use the server-only `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; never expose the service-role key to the browser. The client must generate and persist a random UUID as its `wishlist_id` and register each saved/removed garment with the items route. A wishlist ID identifies an anonymous browser wishlist, not an authenticated account.
 
 - `POST /api/wishlist/items` with `{ "wishlist_id": "<uuid>", "product_id": "<uuid>", "saved": true|false }` registers or removes wishlist membership.
 - `POST /api/wishlist/alerts` with `{ "wishlist_id": "<uuid>", "product_id": "<uuid>", "email": "optional", "instagram": "optional" }` stores one or both contact channels. Registration fails unless the garment is already on that wishlist.
