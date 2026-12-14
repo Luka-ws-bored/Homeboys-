@@ -354,6 +354,14 @@ export function WishlistDrawer() {
                               <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
                                 {item.status}
                               </span>
+                            ) : contestState.kind !== 'none' ? (
+                              <Link
+                                to={`/product/${item.slug}`}
+                                onClick={closeWishlist}
+                                className="inline-flex min-h-11 w-full items-center justify-center bg-ink px-3 text-xs font-medium text-surface"
+                              >
+                                View bidding
+                              </Link>
                             ) : inBag ? (
                               <button
                                 type="button"

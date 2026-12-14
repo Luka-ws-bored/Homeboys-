@@ -47,10 +47,14 @@ export function WishlistPage() {
   }, [items]);
 
   const movableItems = items.filter(
-    (item) => item.status === 'Available' && !hasBagItem(item.id),
+    (item) =>
+      item.status === 'Available' &&
+      getContestState(item.id, item.status).kind === 'none' &&
+      !hasBagItem(item.id),
   );
 
   const handleMoveToBag = (product: Product) => {
+    if (getContestState(product.id, product.status).kind !== 'none') return;
     const added = addBagItem(product);
     if (!added) return;
     removeItem(product.id);
@@ -275,6 +279,13 @@ export function WishlistPage() {
                       <span className="inline-flex min-h-11 flex-1 items-center text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
                         {product.status}
                       </span>
+                    ) : contestState.kind !== 'none' ? (
+                      <Link
+                        to={`/product/${product.slug}`}
+                        className="inline-flex min-h-11 flex-1 items-center justify-center bg-ink px-3 text-xs font-medium text-surface"
+                      >
+                        View bidding
+                      </Link>
                     ) : inBag ? (
                       <button
                         type="button"

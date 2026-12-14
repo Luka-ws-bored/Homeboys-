@@ -11,6 +11,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { FadeImage } from '../components/FadeImage';
 import { Wordmark } from '../components/Wordmark';
 import { useBag } from '../context/BagContext';
+import { useWishlist } from '../context/WishlistContext';
 import {
   SUPPORT_CHANNEL_PLACEHOLDER,
   SUPPORT_EMAIL_PLACEHOLDER,
@@ -50,7 +51,7 @@ interface OrderStatusData {
 interface ConflictItemNotice {
   id: string;
   name: string;
-  reason: 'sold' | 'reserved' | 'missing';
+  reason: 'sold' | 'reserved' | 'missing' | 'bidding';
 }
 
 function formatTimestamp(iso: string | null): string | null {
@@ -70,6 +71,8 @@ export function CheckoutPage() {
     searchParams.get('trxref') ||
     ''
   ).trim();
+  const bidId = searchParams.get('bid_id')?.trim() ?? '';
+  const { wishlistId } = useWishlist();
 
   const {
     items,
@@ -239,6 +242,8 @@ export function CheckoutPage() {
         },
         body: JSON.stringify({
           items: items.map((item) => ({ productId: item.id })),
+          wishlist_id: wishlistId,
+          ...(bidId ? { bid_id: bidId } : {}),
           buyer: {
             name: name.trim(),
             email: email.trim(),
@@ -572,8 +577,9 @@ export function CheckoutPage() {
                   Unavailable pieces in your bag
                 </p>
                 <p className="mt-1 text-xs leading-[1.5] text-muted">
-                  One-of-one garments that have sold or are held in another
-                  checkout must be removed before paying.
+                  One-of-one garments that have sold, are held in another
+                  checkout, or are in an active bidding lot cannot be paid for
+                  from the bag.
                 </p>
                 <ul className="mt-3 divide-y divide-line border-t border-line">
                   {mergedUnavailable.map((entry) => (
@@ -586,7 +592,9 @@ export function CheckoutPage() {
                         <p className="text-[11px] uppercase tracking-[0.12em] text-muted">
                           {entry.reason === 'reserved'
                             ? 'Reserved in active checkout'
-                            : 'Sold'}
+                            : entry.reason === 'bidding'
+                              ? 'Bidding required'
+                              : 'Sold'}
                         </p>
                       </div>
                       <button

@@ -21,6 +21,7 @@ interface WishlistRequestBody {
   saved?: unknown;
   email?: unknown;
   instagram?: unknown;
+  amount_ngn?: unknown;
 }
 
 export interface SafeOrderItem {
@@ -60,6 +61,7 @@ interface SupabaseOrderRecord {
   order_reference: string;
   status: string;
   amount_ngn: number | string;
+  wishlist_bid_id?: string | null;
   items?: unknown;
   paid_at?: string | null;
   reserved_until?: string | null;
@@ -303,6 +305,82 @@ async function handleWishlistContest(
   return jsonResponse({ contest: await result.json() });
 }
 
+async function handleWishlistBid(
+  request: Request,
+  env: ServerEnv,
+): Promise<Response> {
+  const parsed = await parseWishlistBody(request);
+  if (!parsed.ok) return parsed.response;
+  const amountNgn = parsed.body.amount_ngn;
+  if (
+    typeof amountNgn !== 'number' ||
+    !Number.isSafeInteger(amountNgn) ||
+    amountNgn <= 0
+  ) {
+    return jsonResponse({ error: 'amount_ngn must be a positive whole Naira amount.' }, 400);
+  }
+
+  const configResult = getWishlistSupabaseConfig(env);
+  if (!configResult.ok) return configResult.response;
+  const result = await supabaseRestFetch(
+    configResult.config,
+    'rpc/place_wishlist_bid',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_wishlist_id: parsed.wishlistId,
+        p_product_id: parsed.productId,
+        p_amount_ngn: amountNgn,
+      }),
+    },
+  );
+  if (!result.ok) {
+    const text = (await result.text()).toLowerCase();
+    if (text.includes('not wishlisted')) {
+      return jsonResponse({ error: 'Save this garment to your wishlist before bidding.' }, 409);
+    }
+    if (text.includes('alert contact')) {
+      return jsonResponse({ error: 'Save an email or Instagram alert for this garment before bidding.' }, 409);
+    }
+    if (text.includes('minimum') || text.includes('at least')) {
+      return jsonResponse({ error: 'Your bid is below the current minimum. Refresh the lot and try again.' }, 409);
+    }
+    if (text.includes('closed') || text.includes('sold')) {
+      return jsonResponse({ error: 'This bidding lot is closed or the garment has sold.' }, 409);
+    }
+    return jsonResponse({ error: 'Could not place your bid.' }, 502);
+  }
+  return jsonResponse({ bid: await result.json() });
+}
+
+async function handleWishlistBidLot(
+  request: Request,
+  env: ServerEnv,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const wishlistId = url.searchParams.get('wishlist_id')?.trim() ?? '';
+  const productId = url.searchParams.get('product_id')?.trim() ?? '';
+  if (!UUID_PATTERN.test(wishlistId) || !UUID_PATTERN.test(productId)) {
+    return jsonResponse(
+      { error: 'wishlist_id and product_id must be valid UUIDs.' },
+      400,
+    );
+  }
+  const configResult = getWishlistSupabaseConfig(env);
+  if (!configResult.ok) return configResult.response;
+  const result = await supabaseRestFetch(configResult.config, 'rpc/get_wishlist_bid_lot', {
+    method: 'POST',
+    body: JSON.stringify({
+      p_wishlist_id: wishlistId,
+      p_product_id: productId,
+    }),
+  });
+  if (!result.ok) {
+    return jsonResponse({ error: 'Could not retrieve bidding lot status.' }, 502);
+  }
+  return jsonResponse({ lot: await result.json() });
+}
+
 async function handleWishlistNotifications(
   request: Request,
   env: ServerEnv,
@@ -522,6 +600,7 @@ async function insertPendingOrderResilient(
     'reserved_until',
     'items',
     'provider',
+    'wishlist_bid_id',
   ]);
   const columnFallbackMap: Record<string, string> = {
     buyer_name: 'customer_name',
@@ -727,6 +806,8 @@ function validateBuyerInput(rawBody: unknown):
   | {
       ok: true;
       productIds: string[];
+      wishlistId: string | null;
+      bidId: string | null;
       buyer: {
         name: string;
         email: string;
@@ -741,6 +822,15 @@ function validateBuyerInput(rawBody: unknown):
   }
 
   const body = rawBody as Record<string, unknown>;
+  const wishlistId =
+    typeof body.wishlist_id === 'string' ? body.wishlist_id.trim() : '';
+  const bidId = typeof body.bid_id === 'string' ? body.bid_id.trim() : '';
+  if (
+    (wishlistId && !UUID_PATTERN.test(wishlistId)) ||
+    (bidId && !UUID_PATTERN.test(bidId))
+  ) {
+    return { ok: false, error: 'wishlist_id and bid_id must be valid UUIDs.' };
+  }
   const rawItems = Array.isArray(body.items)
     ? body.items
     : Array.isArray(body.productIds)
@@ -772,6 +862,9 @@ function validateBuyerInput(rawBody: unknown):
       ok: false,
       error: `Checkout supports up to ${MAX_CHECKOUT_ITEMS} garments per order.`,
     };
+  }
+  if (bidId && productIds.length !== 1) {
+    return { ok: false, error: 'A winning bid must be checked out by itself.' };
   }
   for (const id of productIds) {
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) {
@@ -825,6 +918,8 @@ function validateBuyerInput(rawBody: unknown):
   return {
     ok: true,
     productIds,
+    wishlistId: wishlistId || null,
+    bidId: bidId || null,
     buyer: {
       name,
       email,
@@ -863,7 +958,10 @@ async function handleCheckoutInit(
     return jsonResponse({ error: validation.error }, 400);
   }
 
-  const { productIds, buyer } = validation;
+  const { productIds, wishlistId, bidId, buyer } = validation;
+  if (bidId && !wishlistId) {
+    return jsonResponse({ error: 'wishlist_id is required to pay a winning bid.' }, 400);
+  }
   const inClause = productIds.map((id) => `"${id}"`).join(',');
 
   const productsRes = await supabaseRestFetch(
@@ -894,6 +992,64 @@ async function handleCheckoutInit(
         })),
       },
       404,
+    );
+  }
+
+  const authorizations = await Promise.all(
+    productIds.map(async (productId) => {
+      const response = await supabaseRestFetch(
+        supabaseConfig,
+        'rpc/authorize_wishlist_checkout',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            p_wishlist_id: wishlistId,
+            p_product_id: productId,
+            p_bid_id: productId === productIds[0] ? bidId : null,
+          }),
+        },
+      );
+      if (!response.ok) return { productId, ok: false as const };
+      return {
+        productId,
+        ok: true as const,
+        authorization: (await response.json()) as {
+          allowed?: boolean;
+          reason?: string;
+          price_ngn?: number;
+          mode?: string;
+          bid_id?: string;
+        },
+      };
+    }),
+  );
+  if (authorizations.some((entry) => !entry.ok)) {
+    return jsonResponse({ error: 'Could not verify bidding eligibility.' }, 502);
+  }
+  const authorizationById = new Map(
+    authorizations.flatMap((entry) =>
+      entry.ok ? [[entry.productId, entry.authorization] as const] : [],
+    ),
+  );
+  const unauthorized = productIds.filter(
+    (productId) => !authorizationById.get(productId)?.allowed,
+  );
+  if (unauthorized.length > 0) {
+    const reason = unauthorized.some(
+      (id) => authorizationById.get(id)?.reason === 'bidding_open',
+    )
+      ? 'Bidding is open for this garment. Place a bid before checkout.'
+      : 'This garment can only be checked out by the contest starter or current winning bidder.';
+    return jsonResponse(
+      {
+        error: reason,
+        unavailableItems: unauthorized.map((id) => ({
+          id,
+          name: productById.get(id)?.name ?? 'Archive garment',
+          reason: 'bidding',
+        })),
+      },
+      409,
     );
   }
 
@@ -958,7 +1114,14 @@ async function handleCheckoutInit(
   const orderItems: SafeOrderItem[] = [];
 
   for (const product of orderedProducts) {
-    const unitPriceNaira = Math.round(Number(product.price_naira));
+    const authorizedPrice = Number(
+      authorizationById.get(product.id)?.price_ngn,
+    );
+    const unitPriceNaira = Math.round(
+      Number.isFinite(authorizedPrice) && authorizedPrice > 0
+        ? authorizedPrice
+        : Number(product.price_naira),
+    );
     if (!Number.isFinite(unitPriceNaira) || unitPriceNaira <= 0) {
       return jsonResponse(
         { error: `Invalid price configured for ${product.name}.` },
@@ -993,6 +1156,7 @@ async function handleCheckoutInit(
     buyer_phone: buyer.phone,
     delivery_zone: buyer.deliveryZone,
     delivery_address: buyer.deliveryAddress,
+    ...(bidId ? { wishlist_bid_id: bidId } : {}),
   });
 
   if (!insertResult.ok) {
@@ -1000,6 +1164,31 @@ async function handleCheckoutInit(
       { error: 'Unable to reserve garments right now. Please try again.' },
       502,
     );
+  }
+
+  if (bidId && wishlistId) {
+    const reserveBidRes = await supabaseRestFetch(
+      supabaseConfig,
+      'rpc/reserve_wishlist_bid_payment',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          p_bid_id: bidId,
+          p_wishlist_id: wishlistId,
+          p_order_reference: orderReference,
+        }),
+      },
+    );
+    const reserved = reserveBidRes.ok
+      ? await reserveBidRes.json().catch(() => false)
+      : false;
+    if (reserved !== true) {
+      await cancelPendingOrder(supabaseConfig, orderReference);
+      return jsonResponse(
+        { error: 'The winning-bid payment window has closed. Refresh the garment status.' },
+        409,
+      );
+    }
   }
 
   const origin = resolveCallbackOrigin(request, env);
@@ -1216,6 +1405,31 @@ async function handlePaystackWebhook(
     return jsonResponse({ received: true, resolution_required: true }, 200);
   }
 
+  if (order.wishlist_bid_id && !isAlreadyConfirmed) {
+    const settleRes = await supabaseRestFetch(
+      supabaseConfig,
+      'rpc/settle_wishlist_bid_payment',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          p_bid_id: order.wishlist_bid_id,
+          p_order_reference: order.order_reference,
+        }),
+      },
+    );
+    if (!settleRes.ok) {
+      return jsonResponse({ error: 'Could not confirm winning-bid payment.' }, 500);
+    }
+    const settlePayload = (await settleRes.json().catch(() => null)) as
+      | { confirmed?: boolean }
+      | null;
+    if (!settlePayload?.confirmed) {
+      await flagOrderResolutionRequired(supabaseConfig, order.order_reference);
+      return jsonResponse({ received: true, resolution_required: true }, 200);
+    }
+    return jsonResponse({ received: true, confirmed: true }, 200);
+  }
+
   if (isAlreadyConfirmed) {
     const syncResult = await markOrderPaidAndProductsSold(
       supabaseConfig,
@@ -1356,6 +1570,14 @@ export async function handleApiRequest(
 
   if (method === 'POST' && pathname === '/api/wishlist/contests') {
     return handleWishlistContest(request, env);
+  }
+
+  if (method === 'POST' && pathname === '/api/wishlist/bids') {
+    return handleWishlistBid(request, env);
+  }
+
+  if (method === 'GET' && pathname === '/api/wishlist/lots') {
+    return handleWishlistBidLot(request, env);
   }
 
   if (method === 'GET' && pathname === '/api/wishlist/notifications') {
