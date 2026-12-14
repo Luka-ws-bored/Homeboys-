@@ -9,7 +9,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type FormEvent,
   type KeyboardEvent,
   type TouchEvent,
 } from 'react';
@@ -18,30 +17,13 @@ import { FadeImage } from '../components/FadeImage';
 import { ProductCard } from '../components/ProductCard';
 import { SlidingText } from '../components/SlidingText';
 import { WishlistAlertForm } from '../components/WishlistAlertForm';
+import { WishlistBiddingPanel } from '../components/WishlistBiddingPanel';
 import { useBag } from '../context/BagContext';
-import {
-  formatContestCountdown,
-  useWishlist,
-} from '../context/WishlistContext';
+import { useWishlist } from '../context/WishlistContext';
 import { repository } from '../data/repository';
 import { formatNaira } from '../lib/money';
 import { buildSingleItemWhatsAppUrl } from '../lib/whatsapp';
 import type { Product } from '../types';
-
-interface BidLotData {
-  id: string;
-  status: string;
-  ends_at: string;
-  starting_price_ngn: number;
-  min_increment_ngn: number;
-  current_highest_bid_ngn: number | null;
-  started_by_self: boolean;
-  checkout_allowed: boolean;
-  own_bid_id: string | null;
-  own_bid_amount_ngn: number | null;
-  own_bid_status: string | null;
-  own_payment_due_at: string | null;
-}
 
 export function ProductPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -52,8 +34,10 @@ export function ProductPage() {
     toggleItem: toggleWishlistItem,
     openWishlist,
     alertsByProductId,
-    wishlistId,
+    bidLotsByProductId,
+    nowMs,
     startContest,
+    refreshBidLot,
     refreshNotifications,
     getContestState,
   } = useWishlist();
@@ -69,10 +53,6 @@ export function ProductPage() {
   const [showAlertForm, setShowAlertForm] = useState(false);
   const [contestPending, setContestPending] = useState(false);
   const [contestError, setContestError] = useState<string | null>(null);
-  const [bidLot, setBidLot] = useState<BidLotData | null>(null);
-  const [bidAmount, setBidAmount] = useState('');
-  const [bidError, setBidError] = useState<string | null>(null);
-  const [bidSubmitting, setBidSubmitting] = useState(false);
   const [checkingBidLot, setCheckingBidLot] = useState(true);
 
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -146,38 +126,24 @@ export function ProductPage() {
   }, [slug, repoVersion]);
 
   useEffect(() => {
-    if (!product) return;
+    if (!product?.id) return;
     let active = true;
-    const refreshLot = async () => {
-      try {
-        const params = new URLSearchParams({
-          wishlist_id: wishlistId,
-          product_id: product.id,
-        });
-        const response = await fetch(`/api/wishlist/lots?${params}`, {
-          headers: { Accept: 'application/json' },
-          cache: 'no-store',
-        });
-        const payload = (await response.json().catch(() => null)) as {
-          lot?: BidLotData | null;
-        } | null;
-        if (active && response.ok) {
-          setBidLot(payload?.lot ?? null);
-          setBidError(null);
-        }
-      } catch {
-        // The checkout endpoint remains authoritative if lot status is unavailable.
-      } finally {
-        if (active) setCheckingBidLot(false);
-      }
+    setCheckingBidLot(true);
+    const loadLot = async () => {
+      await refreshBidLot(product.id);
+      if (active) setCheckingBidLot(false);
     };
-    void refreshLot();
-    const intervalId = window.setInterval(() => void refreshLot(), 10000);
+    void loadLot();
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshBidLot(product.id);
+      }
+    }, 10000);
     return () => {
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [product?.id, wishlistId]);
+  }, [product?.id, refreshBidLot]);
 
   useEffect(() => {
     const target = mainActionRef.current;
@@ -270,67 +236,37 @@ export function ProductPage() {
         .join(' · ')
     : '';
   const contestState = getContestState(product.id, product.status);
+  const bidLot = bidLotsByProductId[product.id] ?? null;
+  const lotEndsMs = bidLot?.endsAt ? Date.parse(bidLot.endsAt) : Number.NaN;
   const lotIsOpen =
-    bidLot?.status === 'active' && Date.parse(bidLot.ends_at) > Date.now();
-  const lotAwaitingSettlement =
-    bidLot?.status === 'active' && Date.parse(bidLot.ends_at) <= Date.now();
-  const bidWinnerOwesPayment = bidLot?.own_bid_status === 'won_pending_payment';
-  const lotHasWinner =
-    Boolean(bidLot?.current_highest_bid_ngn) && !lotIsOpen;
-  const lotCheckoutBlocked =
     Boolean(bidLot) &&
-    !bidWinnerOwesPayment &&
-    !bidLot?.checkout_allowed &&
-    !lotIsOpen;
-
-  const handlePlaceBid = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setBidError(null);
-    setBidSubmitting(true);
-    try {
-      const response = await fetch('/api/wishlist/bids', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          wishlist_id: wishlistId,
-          product_id: product.id,
-          amount_ngn: Number(bidAmount),
-        }),
-      });
-      const payload = (await response.json().catch(() => null)) as {
-        error?: string;
-      } | null;
-      if (!response.ok) {
-        setBidError(payload?.error ?? 'Could not place your bid.');
-        return;
-      }
-      setBidAmount('');
-      const params = new URLSearchParams({
-        wishlist_id: wishlistId,
-        product_id: product.id,
-      });
-      const lotResponse = await fetch(`/api/wishlist/lots?${params}`, {
-        headers: { Accept: 'application/json' },
-        cache: 'no-store',
-      });
-      const lotPayload = (await lotResponse.json().catch(() => null)) as {
-        lot?: BidLotData | null;
-      } | null;
-      if (lotResponse.ok) setBidLot(lotPayload?.lot ?? null);
-    } catch {
-      setBidError('Network error while placing your bid. Please try again.');
-    } finally {
-      setBidSubmitting(false);
-    }
-  };
+    bidLot!.status === 'active' &&
+    Number.isFinite(lotEndsMs) &&
+    lotEndsMs > nowMs;
+  const lotAwaitingSettlement =
+    Boolean(bidLot) &&
+    bidLot!.status === 'active' &&
+    Number.isFinite(lotEndsMs) &&
+    lotEndsMs <= nowMs;
+  const ownDueMs = bidLot?.ownPaymentDueAt
+    ? Date.parse(bidLot.ownPaymentDueAt)
+    : Number.NaN;
+  const bidWinnerOwesPayment =
+    !isSold &&
+    bidLot?.ownBidStatus === 'won_pending_payment' &&
+    (!Number.isFinite(ownDueMs) || ownDueMs > nowMs);
+  const hasLotOrContest =
+    Boolean(bidLot) ||
+    contestState.kind === 'contested_by_self' ||
+    contestState.kind === 'contested_by_other';
+  const hasBlockingBidLot = hasLotOrContest && !bidLot?.checkoutAllowed;
 
   const handlePayWinningBid = () => {
-    if (!bidLot?.own_bid_id) return;
+    if (!bidLot?.ownBidId) return;
     addItem(product);
-    navigate(`/checkout?bid_id=${encodeURIComponent(bidLot.own_bid_id)}`);
+    navigate(
+      `/checkout?bid_id=${encodeURIComponent(bidLot.ownBidId)}&product_id=${encodeURIComponent(product.id)}`,
+    );
   };
 
   const handleToggleWishlist = () => {
@@ -571,150 +507,75 @@ export function ProductPage() {
                 </>
               ) : (
                 <>
-                  {checkingBidLot ? (
+                  {checkingBidLot && !hasLotOrContest ? (
                     <div
                       role="status"
                       className="inline-flex min-h-12 w-full items-center justify-center bg-surface-alt px-6 py-3 text-sm text-muted"
                     >
                       Checking contest status...
                     </div>
-                  ) : lotIsOpen || lotAwaitingSettlement ? (
-                    <div className="space-y-3 border border-ink bg-surface-alt p-4 text-left">
-                      <div>
-                        <p className="text-sm font-medium text-ink">
-                          {lotAwaitingSettlement ? (
-                            'Contest window closed · resolving bids'
-                          ) : (
-                            <>
-                              Bidding is open ·{' '}
-                              <span className="tabular-nums">
-                                {formatContestCountdown(
-                                  Date.parse(bidLot.ends_at) - Date.now(),
-                                )}
-                              </span>{' '}
-                              left
-                            </>
-                          )}
-                        </p>
-                        <p className="mt-1 text-xs text-muted">
-                          Current high bid:{' '}
-                          {formatNaira(
-                            bidLot.current_highest_bid_ngn ??
-                              bidLot.starting_price_ngn,
-                          )}
-                          . Minimum next bid:{' '}
-                          {formatNaira(
-                            bidLot.current_highest_bid_ngn === null
-                              ? bidLot.starting_price_ngn
-                              : bidLot.current_highest_bid_ngn +
-                                  bidLot.min_increment_ngn,
-                          )}
-                          .
-                        </p>
-                      </div>
-                      {!inWishlist ? (
-                        <button
-                          type="button"
-                          onClick={handleToggleWishlist}
-                          className="inline-flex min-h-11 w-full items-center justify-center bg-ink px-4 py-2 text-xs font-medium text-surface cursor-pointer"
-                        >
-                          Save to wishlist to bid
-                        </button>
-                      ) : savedAlert?.registered ? (
-                        <form onSubmit={handlePlaceBid} className="flex gap-2">
-                          <label className="sr-only" htmlFor={`bid-${product.id}`}>
-                            Bid amount in Naira
-                          </label>
-                          <input
-                            id={`bid-${product.id}`}
-                            type="number"
-                            min={
-                              bidLot.current_highest_bid_ngn === null
-                                ? bidLot.starting_price_ngn
-                                : bidLot.current_highest_bid_ngn +
-                                  bidLot.min_increment_ngn
-                            }
-                            step="1"
-                            required
-                            value={bidAmount}
-                            onChange={(event) => setBidAmount(event.target.value)}
-                            placeholder="Bid amount (NGN)"
-                            className="min-h-11 min-w-0 flex-1 border border-line bg-surface px-3 text-xs text-ink focus:border-ink focus:outline-none"
-                          />
+                  ) : hasBlockingBidLot ? (
+                    <WishlistBiddingPanel
+                      product={product}
+                      lot={bidLot}
+                      onRequestAlertForm={() => setShowAlertForm(true)}
+                    />
+                  ) : (
+                    <>
+                      {bidLot?.checkoutAllowed && (
+                        <WishlistBiddingPanel
+                          product={product}
+                          lot={bidLot}
+                          onRequestAlertForm={() => setShowAlertForm(true)}
+                        />
+                      )}
+                      {bidLot?.checkoutAllowed ? (
+                        inBag ? (
                           <button
-                            type="submit"
-                            disabled={bidSubmitting}
-                            className="inline-flex min-h-11 shrink-0 items-center justify-center bg-ink px-4 text-xs font-medium text-surface disabled:opacity-50 cursor-pointer"
+                            type="button"
+                            onClick={() => removeItem(product.id)}
+                            className="inline-flex min-h-11 w-full items-center justify-center px-6 py-2.5 text-xs font-normal text-muted underline underline-offset-4 transition-opacity duration-150 hover:text-ink cursor-pointer"
                           >
-                            {bidSubmitting ? 'Placing...' : 'Place bid'}
+                            Remove from bag
                           </button>
-                        </form>
+                        ) : null
+                      ) : inBag ? (
+                        <div className="animate-panel-enter space-y-3 pb-2">
+                          <button
+                            type="button"
+                            onClick={openBag}
+                            className="inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85 cursor-pointer"
+                          >
+                            Check Bag
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeItem(product.id)}
+                            className="inline-flex min-h-11 w-full items-center justify-center px-6 py-2.5 text-xs font-normal text-muted underline underline-offset-4 transition-opacity duration-150 hover:text-ink cursor-pointer"
+                          >
+                            Remove from bag
+                          </button>
+                        </div>
                       ) : (
                         <button
                           type="button"
-                          onClick={() => setShowAlertForm(true)}
-                          className="inline-flex min-h-11 w-full items-center justify-center border border-line bg-surface px-4 py-2 text-xs font-medium text-ink cursor-pointer"
+                          onClick={() => addItem(product)}
+                          className="inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85 cursor-pointer"
                         >
-                          Save an email or Instagram alert to bid
+                          Add to bag
                         </button>
                       )}
-                      {bidError && (
-                        <p role="alert" className="text-xs text-ink">
-                          {bidError}
-                        </p>
-                      )}
-                    </div>
-                  ) : bidWinnerOwesPayment ? (
-                    <button
-                      type="button"
-                      onClick={handlePayWinningBid}
-                      className="inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface cursor-pointer"
-                    >
-                      Pay winning bid ·{' '}
-                      {formatNaira(bidLot.own_bid_amount_ngn ?? 0)}
-                    </button>
-                  ) : lotCheckoutBlocked || lotHasWinner ? (
-                    <div
-                      role="status"
-                      className="inline-flex min-h-12 w-full items-center justify-center border border-line bg-surface-alt px-6 py-3 text-sm text-muted"
-                    >
-                      Bidding closed · winner payment pending
-                    </div>
-                  ) : inBag ? (
-                    <div className="animate-panel-enter space-y-3 pb-2">
-                      <button
-                        type="button"
-                        onClick={openBag}
-                        className="inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85 cursor-pointer"
-                      >
-                        Check Bag
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeItem(product.id)}
-                        className="inline-flex min-h-11 w-full items-center justify-center px-6 py-2.5 text-xs font-normal text-muted underline underline-offset-4 transition-opacity duration-150 hover:text-ink cursor-pointer"
-                      >
-                        Remove from bag
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => addItem(product)}
-                      className="inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85 cursor-pointer"
-                    >
-                      Add to bag
-                    </button>
-                  )}
 
-                  <a
-                    href={buildSingleItemWhatsAppUrl(product)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-press inline-flex min-h-12 w-full items-center justify-center border border-line bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-80"
-                  >
-                    Claim or inquire via WhatsApp
-                  </a>
+                      <a
+                        href={buildSingleItemWhatsAppUrl(product)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-press inline-flex min-h-12 w-full items-center justify-center border border-line bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-80"
+                      >
+                        Claim or inquire via WhatsApp
+                      </a>
+                    </>
+                  )}
                 </>
               )}
 
@@ -765,40 +626,8 @@ export function ProductPage() {
 
                   {!isSold && inWishlist && (
                     <div className="animate-panel-enter space-y-2.5">
-                      {contestState.kind === 'contested_by_other' && (
-                        <div className="border border-ink bg-surface-alt p-3 text-left">
-                          <p className="text-xs font-medium text-ink">
-                            Another buyer initiated a contest ·{' '}
-                            <span className="tabular-nums">
-                              {formatContestCountdown(contestState.remainingMs)}
-                            </span>{' '}
-                            left
-                          </p>
-                          <p className="mt-1 text-[11px] leading-[1.45] text-muted">
-                            Instant checkout is paused while this wishlisted
-                            piece is being bid on.
-                          </p>
-                        </div>
-                      )}
-
-                      {contestState.kind === 'contested_by_self' && (
-                        <div className="border border-line bg-surface-alt p-3 text-left">
-                          <p className="text-xs font-medium text-ink">
-                            30-minute contest active ·{' '}
-                            <span className="tabular-nums">
-                              {formatContestCountdown(contestState.remainingMs)}
-                            </span>{' '}
-                            left
-                          </p>
-                          <p className="mt-1 text-[11px] leading-[1.45] text-muted">
-                            Other shoppers who wishlisted this piece have been
-                            notified.
-                          </p>
-                        </div>
-                      )}
-
                       <div className="flex flex-wrap items-center gap-2">
-                        {contestState.kind === 'none' && (
+                        {!hasLotOrContest && (
                           <button
                             type="button"
                             disabled={contestPending}
@@ -989,24 +818,36 @@ export function ProductPage() {
           <span className="inline-flex h-11 shrink-0 items-center justify-center bg-surface-alt px-5 text-xs font-medium uppercase tracking-[0.14em] text-muted">
             {isReserved ? 'Reserved' : 'Sold'}
           </span>
-        ) : checkingBidLot ||
-          lotIsOpen ||
-          lotAwaitingSettlement ||
-          lotCheckoutBlocked ||
-          lotHasWinner ? (
+        ) : (checkingBidLot && !hasLotOrContest) || hasBlockingBidLot ? (
           <button
             type="button"
-            disabled={!bidWinnerOwesPayment}
-            onClick={bidWinnerOwesPayment ? handlePayWinningBid : undefined}
-            className="inline-flex h-11 shrink-0 items-center justify-center border border-line bg-surface-alt px-5 text-xs font-medium text-ink disabled:text-muted cursor-pointer disabled:cursor-not-allowed"
+            disabled={checkingBidLot && !hasLotOrContest}
+            onClick={() => {
+              if (bidWinnerOwesPayment) {
+                handlePayWinningBid();
+              } else {
+                mainActionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }
+            }}
+            className={`inline-flex h-11 shrink-0 items-center justify-center px-5 text-xs font-medium cursor-pointer disabled:cursor-not-allowed ${
+              bidWinnerOwesPayment
+                ? 'bg-ink text-surface'
+                : 'border border-line bg-surface-alt text-ink disabled:text-muted'
+            }`}
           >
-            {checkingBidLot
+            {checkingBidLot && !hasLotOrContest
               ? 'Checking...'
               : bidWinnerOwesPayment
                 ? 'Pay winning bid'
-                : lotIsOpen || lotAwaitingSettlement
-                  ? 'Bidding open'
-                  : 'Bidding closed'}
+                : lotIsOpen
+                  ? bidLot?.ownBidStatus === 'active'
+                    ? 'Leading · Bid'
+                    : bidLot?.ownBidStatus === 'outbid'
+                      ? 'Outbid · Bid'
+                      : 'Bidding open'
+                  : lotAwaitingSettlement
+                    ? 'Resolving...'
+                    : 'Bidding closed'}
           </button>
         ) : inBag ? (
           <button

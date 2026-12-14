@@ -9,23 +9,70 @@ import type { Product } from '../types';
 import { FadeImage } from './FadeImage';
 import { SlidingText } from './SlidingText';
 
+const DEFAULT_CONTEST_DURATION_MS = 30 * 60 * 1000;
+
 interface ProductCardProps {
   product: Product;
   eager?: boolean;
   transitionKey?: string;
+  showContestProgress?: boolean;
 }
 
 export function ProductCard({
   product,
   eager = true,
   transitionKey,
+  showContestProgress = false,
 }: ProductCardProps) {
-  const { hasItem, toggleItem, getContestState } = useWishlist();
+  const { hasItem, toggleItem, getContestState, bidLotsByProductId, nowMs } =
+    useWishlist();
   const isSaved = hasItem(product.id);
   const isSold = product.status === 'Sold';
   const isUnavailable = product.status !== 'Available';
   const statusLabel = product.status === 'Reserved' ? 'Reserved' : 'Sold';
   const contestState = getContestState(product.id, product.status);
+  const lot = isSaved ? bidLotsByProductId[product.id] ?? null : null;
+  const lotEndsMs = lot?.endsAt ? Date.parse(lot.endsAt) : Number.NaN;
+  const lotIsOpen =
+    !isSold &&
+    Boolean(lot) &&
+    lot!.status === 'active' &&
+    Number.isFinite(lotEndsMs) &&
+    lotEndsMs > nowMs;
+  const ownDueMs = lot?.ownPaymentDueAt
+    ? Date.parse(lot.ownPaymentDueAt)
+    : Number.NaN;
+  const isPaymentDue =
+    !isSold &&
+    lot?.ownBidStatus === 'won_pending_payment' &&
+    (!Number.isFinite(ownDueMs) || ownDueMs > nowMs);
+
+  let activeContestRemainingMs = 0;
+  let activeContestTotalMs = DEFAULT_CONTEST_DURATION_MS;
+  if (lotIsOpen && lot) {
+    activeContestRemainingMs = Math.max(0, lotEndsMs - nowMs);
+    const lotStartMs = lot.startedAt ? Date.parse(lot.startedAt) : Number.NaN;
+    if (Number.isFinite(lotStartMs) && lotEndsMs > lotStartMs) {
+      activeContestTotalMs = lotEndsMs - lotStartMs;
+    }
+  } else if (
+    !isSold &&
+    !lot &&
+    (contestState.kind === 'contested_by_other' ||
+      contestState.kind === 'contested_by_self')
+  ) {
+    activeContestRemainingMs = Math.max(0, contestState.remainingMs);
+    const startMs = Date.parse(contestState.startedAt);
+    const expMs = Date.parse(contestState.expiresAt);
+    if (Number.isFinite(startMs) && Number.isFinite(expMs) && expMs > startMs) {
+      activeContestTotalMs = expMs - startMs;
+    }
+  }
+  const contestProgressPercent = Math.max(
+    0,
+    Math.min(100, (activeContestRemainingMs / activeContestTotalMs) * 100),
+  );
+
   const subtitle = product.fabric
     ? `Fabric: ${product.fabric}`
     : `${product.audience} · ${product.category}`;
@@ -108,24 +155,76 @@ export function ProductCard({
                   {product.condition}
                 </span>
               </div>
-              {isSaved && contestState.kind === 'contested_by_other' && (
+              {isSaved && !isSold && isPaymentDue && (
                 <p className="pt-0.5 text-[11px] font-medium leading-snug text-ink">
-                  Contest active ·{' '}
+                  Payment Due ·{' '}
                   <span className="tabular-nums">
-                    {formatContestCountdown(contestState.remainingMs)}
-                  </span>{' '}
-                  left
+                    {Number.isFinite(ownDueMs)
+                      ? formatContestCountdown(ownDueMs - nowMs)
+                      : '15:00'}
+                  </span>
                 </p>
               )}
-              {isSaved && contestState.kind === 'contested_by_self' && (
-                <p className="pt-0.5 text-[11px] font-medium leading-snug text-muted">
-                  Your contest active ·{' '}
-                  <span className="tabular-nums">
-                    {formatContestCountdown(contestState.remainingMs)}
-                  </span>{' '}
-                  left
+              {isSaved && !isSold && !isPaymentDue && lot?.checkoutAllowed && (
+                <p className="pt-0.5 text-[11px] font-medium leading-snug text-ink">
+                  No Competing Bids · Ready to Proceed
                 </p>
               )}
+              {isSaved && !isSold && !isPaymentDue && lotIsOpen && (
+                <p className="pt-0.5 text-[11px] font-medium leading-snug text-ink">
+                  {lot!.ownBidStatus === 'active'
+                    ? 'Leading'
+                    : lot!.ownBidStatus === 'outbid'
+                      ? 'Outbid'
+                      : !lot!.startedBySelf
+                        ? 'Another buyer contesting'
+                        : 'Your contest active'}{' '}
+                  ·{' '}
+                  <span className="tabular-nums">
+                    {formatContestCountdown(lotEndsMs - nowMs)}
+                  </span>{' '}
+                  left
+                  {lot!.currentHighestBidNgn !== null && (
+                    <span className="block font-normal text-muted tabular-nums">
+                      High bid: {formatNaira(lot!.currentHighestBidNgn)}
+                    </span>
+                  )}
+                </p>
+              )}
+              {isSaved &&
+                !isSold &&
+                !lot &&
+                (contestState.kind === 'contested_by_other' ||
+                  contestState.kind === 'contested_by_self') && (
+                  <p className="pt-0.5 text-[11px] font-medium leading-snug text-ink">
+                    {contestState.kind === 'contested_by_self'
+                      ? 'Your contest active'
+                      : 'Contest active'}{' '}
+                    ·{' '}
+                    <span className="tabular-nums">
+                      {formatContestCountdown(contestState.remainingMs)}
+                    </span>{' '}
+                    left
+                  </p>
+                )}
+              {showContestProgress &&
+                isSaved &&
+                !isSold &&
+                !isPaymentDue &&
+                activeContestRemainingMs > 0 && (
+                  <div className="animate-panel-enter space-y-1 pt-1">
+                    <progress
+                      value={Math.round(contestProgressPercent)}
+                      max={100}
+                      aria-label={`Contest time remaining for ${product.name}`}
+                      className="block h-1.5 w-full appearance-none overflow-hidden bg-line [&::-webkit-progress-bar]:bg-line [&::-webkit-progress-value]:bg-ink [&::-webkit-progress-value]:transition-[width] [&::-webkit-progress-value]:duration-700 [&::-webkit-progress-value]:ease-linear [&::-moz-progress-bar]:bg-ink"
+                    />
+                    <p className="flex items-center justify-between text-[10px] tabular-nums text-muted">
+                      <span>Contest timer</span>
+                      <span>{Math.round(contestProgressPercent)}% left</span>
+                    </p>
+                  </div>
+                )}
             </div>
             <p className="text-xs font-normal tabular-nums text-ink">
               {formatNaira(product.priceNaira)}

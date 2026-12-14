@@ -352,8 +352,13 @@ export function LookbookCarousel({
                       <span className="text-sm font-normal text-ink">
                         {piece.name}
                       </span>
-                      <span className="text-xs font-normal tabular-nums text-muted whitespace-nowrap shrink-0">
-                        {formatNaira(piece.priceNaira)}
+                      <span className="flex items-baseline gap-2 text-xs font-normal tabular-nums text-muted whitespace-nowrap shrink-0">
+                        {piece.status === 'Sold' && (
+                          <span className="bg-ink px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em] text-surface">
+                            Sold
+                          </span>
+                        )}
+                        <span>{formatNaira(piece.priceNaira)}</span>
                       </span>
                     </Link>
                   </li>

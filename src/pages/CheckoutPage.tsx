@@ -11,7 +11,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { FadeImage } from '../components/FadeImage';
 import { Wordmark } from '../components/Wordmark';
 import { useBag } from '../context/BagContext';
-import { useWishlist } from '../context/WishlistContext';
+import {
+  formatContestCountdown,
+  useWishlist,
+} from '../context/WishlistContext';
 import {
   SUPPORT_CHANNEL_PLACEHOLDER,
   SUPPORT_EMAIL_PLACEHOLDER,
@@ -72,7 +75,15 @@ export function CheckoutPage() {
     ''
   ).trim();
   const bidId = searchParams.get('bid_id')?.trim() ?? '';
-  const { wishlistId } = useWishlist();
+  const bidProductIdParam = searchParams.get('product_id')?.trim() ?? '';
+  const {
+    wishlistId,
+    items: wishlistItems,
+    bidLotsByProductId,
+    nowMs,
+    refreshBidLot,
+    refreshWishlistedBidLots,
+  } = useWishlist();
 
   const {
     items,
@@ -82,6 +93,44 @@ export function CheckoutPage() {
     clearBag,
     refreshBag,
   } = useBag();
+
+  const targetBidProductId =
+    bidProductIdParam || (bidId && items.length === 1 ? items[0].id : '');
+
+  useEffect(() => {
+    if (!bidId || !targetBidProductId) return;
+    void refreshBidLot(targetBidProductId);
+  }, [bidId, targetBidProductId, refreshBidLot]);
+
+  const winningLot = targetBidProductId
+    ? bidLotsByProductId[targetBidProductId] ?? null
+    : null;
+  const winningProduct = useMemo(() => {
+    if (!bidId || !targetBidProductId) return null;
+    return (
+      items.find((entry) => entry.id === targetBidProductId) ??
+      wishlistItems.find((entry) => entry.id === targetBidProductId) ??
+      null
+    );
+  }, [bidId, targetBidProductId, items, wishlistItems]);
+
+  const isWinningBidCheckout = Boolean(
+    bidId &&
+      winningProduct &&
+      winningLot &&
+      winningLot.ownBidId === bidId &&
+      winningLot.ownBidStatus === 'won_pending_payment',
+  );
+
+  const checkoutItems = useMemo(
+    () => (isWinningBidCheckout && winningProduct ? [winningProduct] : items),
+    [isWinningBidCheckout, winningProduct, items],
+  );
+
+  const checkoutTotalNaira =
+    isWinningBidCheckout && winningLot?.ownBidAmountNgn
+      ? winningLot.ownBidAmountNgn
+      : totalNaira;
 
   // Checkout form state
   const [name, setName] = useState('');
@@ -188,8 +237,15 @@ export function CheckoutPage() {
       clearedForRef.current = orderReference;
       clearBag();
       refreshBag();
+      void refreshWishlistedBidLots();
     }
-  }, [orderReference, isOrderConfirmed, clearBag, refreshBag]);
+  }, [
+    orderReference,
+    isOrderConfirmed,
+    clearBag,
+    refreshBag,
+    refreshWishlistedBidLots,
+  ]);
 
   // Merge BagContext unavailable items + any live 409 conflict items from checkout init
   const mergedUnavailable = useMemo(() => {
@@ -220,12 +276,12 @@ export function CheckoutPage() {
     setFormError(null);
     setConflictItems([]);
 
-    if (items.length === 0) {
+    if (checkoutItems.length === 0) {
       setFormError('Your bag has no available pieces to check out.');
       return;
     }
 
-    if (mergedUnavailable.length > 0) {
+    if (!isWinningBidCheckout && mergedUnavailable.length > 0) {
       setFormError(
         'Remove sold or reserved pieces from your bag before paying.',
       );
@@ -241,7 +297,7 @@ export function CheckoutPage() {
           Accept: 'application/json',
         },
         body: JSON.stringify({
-          items: items.map((item) => ({ productId: item.id })),
+          items: checkoutItems.map((item) => ({ productId: item.id })),
           wishlist_id: wishlistId,
           ...(bidId ? { bid_id: bidId } : {}),
           buyer: {
@@ -565,10 +621,35 @@ export function CheckoutPage() {
         <div className="mt-10 space-y-10">
           <section aria-label="Order summary">
             <h1 className="font-[family-name:var(--font-display)] text-2xl font-normal leading-[1.15] text-ink text-left">
-              Checkout ({String(items.length).padStart(2, '0')})
+              Checkout ({String(checkoutItems.length).padStart(2, '0')})
             </h1>
 
-            {mergedUnavailable.length > 0 && (
+            {isWinningBidCheckout && winningLot && (
+              <div className="animate-panel-enter mt-5 border border-ink bg-surface-alt p-4 text-left">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="bg-ink px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.14em] text-surface">
+                    Payment Due
+                  </span>
+                  {winningLot.ownPaymentDueAt && (
+                    <span className="text-xs font-medium tabular-nums text-ink">
+                      Pay within{' '}
+                      {formatContestCountdown(
+                        Date.parse(winningLot.ownPaymentDueAt) - nowMs,
+                      )}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-2 text-xs leading-[1.5] text-muted">
+                  Completing checkout for your winning bid of{' '}
+                  <span className="font-medium tabular-nums text-ink">
+                    {formatNaira(checkoutTotalNaira)}
+                  </span>
+                  .
+                </p>
+              </div>
+            )}
+
+            {!isWinningBidCheckout && mergedUnavailable.length > 0 && (
               <div
                 role="alert"
                 className="mt-5 border border-ink bg-surface-alt p-4 text-left"
@@ -610,7 +691,7 @@ export function CheckoutPage() {
               </div>
             )}
 
-            {items.length === 0 ? (
+            {checkoutItems.length === 0 ? (
               <div className="mt-4">
                 <p className="text-sm font-normal leading-[1.5] text-muted text-left">
                   Your bag has no available pieces. Add a one-of-one garment
@@ -628,7 +709,7 @@ export function CheckoutPage() {
             ) : (
               <>
                 <ul className="mt-5 divide-y divide-line border-t border-line">
-                  {items.map((item) => (
+                  {checkoutItems.map((item) => (
                     <li key={item.id} className="flex items-start gap-4 py-4">
                       <Link
                         to={`/product/${item.slug}`}
@@ -654,16 +735,22 @@ export function CheckoutPage() {
                         <p className="mt-0.5 text-xs text-muted">
                           Condition: {item.condition}
                         </p>
-                        <button
-                          type="button"
-                          onClick={() => removeItem(item.id)}
-                          className="mt-2 inline-flex min-h-11 items-center text-xs font-normal text-muted underline underline-offset-4 transition-opacity duration-150 hover:text-ink cursor-pointer"
-                        >
-                          Remove
-                        </button>
+                        {!isWinningBidCheckout && (
+                          <button
+                            type="button"
+                            onClick={() => removeItem(item.id)}
+                            className="mt-2 inline-flex min-h-11 items-center text-xs font-normal text-muted underline underline-offset-4 transition-opacity duration-150 hover:text-ink cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        )}
                       </div>
                       <span className="text-xs font-normal tabular-nums text-ink whitespace-nowrap">
-                        {formatNaira(item.priceNaira)}
+                        {formatNaira(
+                          isWinningBidCheckout
+                            ? checkoutTotalNaira
+                            : item.priceNaira,
+                        )}
                       </span>
                     </li>
                   ))}
@@ -671,9 +758,9 @@ export function CheckoutPage() {
 
                 <div className="mt-4 border-t border-line pt-4 space-y-2.5 text-xs">
                   <div className="flex items-baseline justify-between text-muted">
-                    <span>Subtotal</span>
+                    <span>{isWinningBidCheckout ? 'Winning bid' : 'Subtotal'}</span>
                     <span className="tabular-nums text-ink">
-                      {formatNaira(totalNaira)}
+                      {formatNaira(checkoutTotalNaira)}
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between text-muted">
@@ -683,7 +770,7 @@ export function CheckoutPage() {
                   <div className="flex items-baseline justify-between pt-3 border-t border-line text-sm font-medium text-ink">
                     <span>Total</span>
                     <span className="tabular-nums">
-                      {formatNaira(totalNaira)}
+                      {formatNaira(checkoutTotalNaira)}
                     </span>
                   </div>
                 </div>
@@ -823,14 +910,14 @@ export function CheckoutPage() {
                     type="submit"
                     disabled={
                       isSubmitting ||
-                      items.length === 0 ||
-                      mergedUnavailable.length > 0
+                      checkoutItems.length === 0 ||
+                      (!isWinningBidCheckout && mergedUnavailable.length > 0)
                     }
                     className="btn-press inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                   >
                     {isSubmitting
                       ? 'Reserving & connecting to Paystack...'
-                      : `Pay with Paystack (${formatNaira(totalNaira)})`}
+                      : `Pay with Paystack (${formatNaira(checkoutTotalNaira)})`}
                   </button>
 
                   <p className="text-xs leading-[1.5] text-muted">
@@ -861,24 +948,26 @@ export function CheckoutPage() {
                 </form>
 
                 {/* Secondary manual studio claim option */}
-                <div className="mt-8 border-t border-line pt-6 space-y-4 text-left">
-                  <h2 className="font-[family-name:var(--font-display)] text-base font-normal leading-[1.15] text-ink">
-                    Prefer to claim via WhatsApp?
-                  </h2>
-                  <p className="text-xs font-normal leading-[1.5] text-muted">
-                    Reserve these one-of-one garments directly with the studio.
-                    Your selected piece names, conditions, and Naira total will
-                    be pre-filled.
-                  </p>
-                  <a
-                    href={buildWhatsAppClaimUrl(items)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-press inline-flex min-h-12 w-full items-center justify-center border border-line bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-80"
-                  >
-                    Claim via WhatsApp ({formatNaira(totalNaira)})
-                  </a>
-                </div>
+                {!isWinningBidCheckout && (
+                  <div className="mt-8 border-t border-line pt-6 space-y-4 text-left">
+                    <h2 className="font-[family-name:var(--font-display)] text-base font-normal leading-[1.15] text-ink">
+                      Prefer to claim via WhatsApp?
+                    </h2>
+                    <p className="text-xs font-normal leading-[1.5] text-muted">
+                      Reserve these one-of-one garments directly with the
+                      studio. Your selected piece names, conditions, and Naira
+                      total will be pre-filled.
+                    </p>
+                    <a
+                      href={buildWhatsAppClaimUrl(items)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-press inline-flex min-h-12 w-full items-center justify-center border border-line bg-surface px-6 py-3 text-sm font-medium text-ink transition-opacity duration-150 hover:opacity-80"
+                    >
+                      Claim via WhatsApp ({formatNaira(totalNaira)})
+                    </a>
+                  </div>
+                )}
               </>
             )}
           </section>

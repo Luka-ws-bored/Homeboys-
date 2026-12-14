@@ -133,3 +133,29 @@ export interface WishlistNotification {
   seenAt: string | null;
 }
 
+export type WishlistBidStatus =
+  | 'active'
+  | 'outbid'
+  | 'won_pending_payment'
+  | 'paid'
+  | 'defaulted';
+
+export type WishlistLotStatus = 'active' | 'expired' | 'closed';
+
+export interface WishlistBidLot {
+  id: string;
+  productId: string;
+  startedAt: string;
+  endsAt: string;
+  status: WishlistLotStatus;
+  startingPriceNgn: number;
+  minIncrementNgn: number;
+  currentHighestBidNgn: number | null;
+  winnerPaymentDueAt: string | null;
+  startedBySelf: boolean;
+  checkoutAllowed: boolean;
+  ownBidId: string | null;
+  ownBidAmountNgn: number | null;
+  ownBidStatus: WishlistBidStatus | null;
+  ownPaymentDueAt: string | null;
+}

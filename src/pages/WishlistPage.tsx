@@ -3,11 +3,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ProductCard } from '../components/ProductCard';
 import { WishlistAlertForm } from '../components/WishlistAlertForm';
+import { WishlistBiddingPanel } from '../components/WishlistBiddingPanel';
 import { useBag } from '../context/BagContext';
-import {
-  formatContestCountdown,
-  useWishlist,
-} from '../context/WishlistContext';
+import { useWishlist } from '../context/WishlistContext';
 import type { Product } from '../types';
 
 export function WishlistPage() {
@@ -15,10 +13,13 @@ export function WishlistPage() {
     items,
     isLoadingItems,
     alertsByProductId,
+    bidLotsByProductId,
     unreadNotifications,
     removeItem,
     clearWishlist,
     startContest,
+    refreshBidLot,
+    refreshWishlistedBidLots,
     refreshNotifications,
     markAllNotificationsSeen,
     getContestState,
@@ -36,7 +37,8 @@ export function WishlistPage() {
 
   useEffect(() => {
     void refreshNotifications();
-  }, [refreshNotifications]);
+    void refreshWishlistedBidLots();
+  }, [refreshNotifications, refreshWishlistedBidLots]);
 
   const itemsById = useMemo(() => {
     const map: Record<string, Product> = {};
@@ -46,15 +48,19 @@ export function WishlistPage() {
     return map;
   }, [items]);
 
-  const movableItems = items.filter(
-    (item) =>
-      item.status === 'Available' &&
-      getContestState(item.id, item.status).kind === 'none' &&
-      !hasBagItem(item.id),
-  );
+  const movableItems = items.filter((item) => {
+    if (item.status !== 'Available' || hasBagItem(item.id)) return false;
+    const lot = bidLotsByProductId[item.id];
+    if (lot) return Boolean(lot.checkoutAllowed);
+    return getContestState(item.id, item.status).kind === 'none';
+  });
 
   const handleMoveToBag = (product: Product) => {
-    if (getContestState(product.id, product.status).kind !== 'none') return;
+    const lot = bidLotsByProductId[product.id];
+    if (lot ? !lot.checkoutAllowed : getContestState(product.id, product.status).kind !== 'none') {
+      void refreshBidLot(product.id);
+      return;
+    }
     const added = addBagItem(product);
     if (!added) return;
     removeItem(product.id);
@@ -235,6 +241,8 @@ export function WishlistPage() {
             const alert = alertsByProductId[product.id];
             const isAlertOpen = openAlertProductId === product.id;
             const contestState = getContestState(product.id, product.status);
+            const lot = bidLotsByProductId[product.id] ?? null;
+            const hasLotOrContest = Boolean(lot) || contestState.kind !== 'none';
             const contestError = contestErrorById[product.id];
             const alertSummary = alert?.registered
               ? [
@@ -247,27 +255,19 @@ export function WishlistPage() {
 
             return (
               <div key={product.id} className="flex flex-col">
-                <ProductCard product={product} />
+                <ProductCard product={product} showContestProgress />
 
                 <div className="mt-3 space-y-2.5 border-t border-line pt-3 text-left">
-                  {contestState.kind === 'contested_by_other' && (
-                    <p className="border border-ink bg-surface-alt px-2.5 py-1.5 text-[11px] font-medium leading-[1.4] text-ink">
-                      Another buyer started a contest ·{' '}
-                      <span className="tabular-nums">
-                        {formatContestCountdown(contestState.remainingMs)}
-                      </span>{' '}
-                      left
-                    </p>
-                  )}
-
-                  {contestState.kind === 'contested_by_self' && (
-                    <p className="border border-line bg-surface-alt px-2.5 py-1.5 text-[11px] leading-[1.4] text-ink">
-                      Your contest is active ·{' '}
-                      <span className="font-medium tabular-nums">
-                        {formatContestCountdown(contestState.remainingMs)}
-                      </span>{' '}
-                      left
-                    </p>
+                  {!isSold && hasLotOrContest && (
+                    <WishlistBiddingPanel
+                      product={product}
+                      lot={lot}
+                      compact
+                      showProgress={false}
+                      onRequestAlertForm={() =>
+                        setOpenAlertProductId(product.id)
+                      }
+                    />
                   )}
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -279,12 +279,12 @@ export function WishlistPage() {
                       <span className="inline-flex min-h-11 flex-1 items-center text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
                         {product.status}
                       </span>
-                    ) : contestState.kind !== 'none' ? (
+                    ) : hasLotOrContest ? (
                       <Link
                         to={`/product/${product.slug}`}
-                        className="inline-flex min-h-11 flex-1 items-center justify-center bg-ink px-3 text-xs font-medium text-surface"
+                        className="inline-flex min-h-11 flex-1 items-center justify-center border border-line bg-surface px-3 text-xs font-medium text-ink transition-colors duration-150 hover:border-ink"
                       >
-                        View bidding
+                        View piece
                       </Link>
                     ) : inBag ? (
                       <button
@@ -316,7 +316,7 @@ export function WishlistPage() {
 
                   {!isSold && (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      {contestState.kind === 'none' && (
+                      {!hasLotOrContest && (
                         <button
                           type="button"
                           disabled={contestingId === product.id}

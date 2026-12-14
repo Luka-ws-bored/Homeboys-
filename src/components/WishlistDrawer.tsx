@@ -10,12 +10,14 @@ import { formatNaira } from '../lib/money';
 import type { Product } from '../types';
 import { FadeImage } from './FadeImage';
 import { WishlistAlertForm } from './WishlistAlertForm';
+import { WishlistBiddingPanel } from './WishlistBiddingPanel';
 
 export function WishlistDrawer() {
   const {
     items,
     isWishlistOpen,
     alertsByProductId,
+    bidLotsByProductId,
     unreadNotifications,
     closeWishlist,
     removeItem,
@@ -90,9 +92,12 @@ export function WishlistDrawer() {
   }, [items]);
 
   const paddedCount = String(items.length).padStart(2, '0');
-  const movableItems = items.filter(
-    (item) => item.status === 'Available' && !hasBagItem(item.id),
-  );
+  const movableItems = items.filter((item) => {
+    if (item.status !== 'Available' || hasBagItem(item.id)) return false;
+    const lot = bidLotsByProductId[item.id];
+    if (lot) return Boolean(lot.checkoutAllowed);
+    return getContestState(item.id, item.status).kind === 'none';
+  });
 
   const handleMoveToBag = (product: Product) => {
     const added = addBagItem(product);
@@ -268,6 +273,8 @@ export function WishlistDrawer() {
                 const alert = alertsByProductId[item.id];
                 const isAlertOpen = openAlertProductId === item.id;
                 const contestState = getContestState(item.id, item.status);
+                const lot = bidLotsByProductId[item.id] ?? null;
+                const hasLotOrContest = Boolean(lot) || contestState.kind !== 'none';
                 const contestError = contestErrorById[item.id];
                 const alertSummary = alert?.registered
                   ? [
@@ -326,26 +333,6 @@ export function WishlistDrawer() {
                           <p className="mt-1.5 text-xs font-medium tabular-nums text-ink">
                             {formatNaira(item.priceNaira)}
                           </p>
-
-                          {contestState.kind === 'contested_by_other' && (
-                            <p className="mt-2 border border-ink bg-surface-alt px-2.5 py-1.5 text-[11px] font-medium leading-[1.4] text-ink">
-                              Another buyer started a contest ·{' '}
-                              <span className="tabular-nums">
-                                {formatContestCountdown(contestState.remainingMs)}
-                              </span>{' '}
-                              left
-                            </p>
-                          )}
-
-                          {contestState.kind === 'contested_by_self' && (
-                            <p className="mt-2 border border-line bg-surface-alt px-2.5 py-1.5 text-[11px] leading-[1.4] text-ink">
-                              Your contest is active ·{' '}
-                              <span className="font-medium tabular-nums">
-                                {formatContestCountdown(contestState.remainingMs)}
-                              </span>{' '}
-                              left
-                            </p>
-                          )}
                         </div>
 
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -354,13 +341,13 @@ export function WishlistDrawer() {
                               <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
                                 {item.status}
                               </span>
-                            ) : contestState.kind !== 'none' ? (
+                            ) : hasLotOrContest ? (
                               <Link
                                 to={`/product/${item.slug}`}
                                 onClick={closeWishlist}
-                                className="inline-flex min-h-11 w-full items-center justify-center bg-ink px-3 text-xs font-medium text-surface"
+                                className="inline-flex min-h-11 items-center border border-line bg-surface px-3 text-xs font-medium text-ink transition-colors duration-150 hover:border-ink"
                               >
-                                View bidding
+                                View piece
                               </Link>
                             ) : inBag ? (
                               <button
@@ -383,7 +370,7 @@ export function WishlistDrawer() {
                               </button>
                             )}
 
-                            {!isSold && contestState.kind === 'none' && (
+                            {!isSold && !hasLotOrContest && (
                               <button
                                 type="button"
                                 disabled={contestingId === item.id}
@@ -405,6 +392,20 @@ export function WishlistDrawer() {
                             Remove
                           </button>
                         </div>
+
+                        {!isSold && hasLotOrContest && (
+                          <div className="mt-2.5">
+                            <WishlistBiddingPanel
+                              product={item}
+                              lot={lot}
+                              compact
+                              onNavigate={closeWishlist}
+                              onRequestAlertForm={() =>
+                                setOpenAlertProductId(item.id)
+                              }
+                            />
+                          </div>
+                        )}
 
                         {contestError && (
                           <p

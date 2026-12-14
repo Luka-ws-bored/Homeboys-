@@ -14,7 +14,10 @@ import type {
   Product,
   ProductStatus,
   WishlistAlertContact,
+  WishlistBidLot,
+  WishlistBidStatus,
   WishlistContest,
+  WishlistLotStatus,
   WishlistNotification,
 } from '../types';
 import { useStore } from './StoreContext';
@@ -55,6 +58,10 @@ export type StartContestResult =
   | { ok: true; contest: WishlistContest }
   | { ok: false; error: string };
 
+export type PlaceBidResult =
+  | { ok: true; lot: WishlistBidLot | null }
+  | { ok: false; error: string };
+
 interface WishlistContextValue {
   wishlistId: string;
   itemIds: string[];
@@ -63,6 +70,7 @@ interface WishlistContextValue {
   isWishlistOpen: boolean;
   savedContact: { email: string; instagram: string };
   alertsByProductId: Record<string, WishlistAlertContact>;
+  bidLotsByProductId: Record<string, WishlistBidLot | null>;
   notifications: WishlistNotification[];
   unreadNotifications: WishlistNotification[];
   nowMs: number;
@@ -78,6 +86,9 @@ interface WishlistContextValue {
     input: RegisterAlertInput,
   ) => Promise<RegisterAlertResult>;
   startContest: (product: Product) => Promise<StartContestResult>;
+  placeBid: (productId: string, amountNgn: number) => Promise<PlaceBidResult>;
+  refreshBidLot: (productId: string) => Promise<WishlistBidLot | null>;
+  refreshWishlistedBidLots: () => Promise<void>;
   refreshNotifications: () => Promise<void>;
   markAllNotificationsSeen: () => void;
   getContestState: (
@@ -266,6 +277,68 @@ export function formatContestCountdown(remainingMs: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+interface RawBidLotPayload {
+  id?: unknown;
+  product_id?: unknown;
+  started_at?: unknown;
+  ends_at?: unknown;
+  status?: unknown;
+  starting_price_ngn?: unknown;
+  min_increment_ngn?: unknown;
+  current_highest_bid_ngn?: unknown;
+  winner_payment_due_at?: unknown;
+  started_by_self?: unknown;
+  checkout_allowed?: unknown;
+  own_bid_id?: unknown;
+  own_bid_amount_ngn?: unknown;
+  own_bid_status?: unknown;
+  own_payment_due_at?: unknown;
+}
+
+function mapRawBidLot(raw: RawBidLotPayload | null | undefined): WishlistBidLot | null {
+  if (!raw || typeof raw.id !== 'string' || typeof raw.product_id !== 'string') {
+    return null;
+  }
+  const statusStr = String(raw.status ?? 'active');
+  const status: WishlistLotStatus =
+    statusStr === 'expired' || statusStr === 'closed' ? statusStr : 'active';
+  const ownStatusStr = typeof raw.own_bid_status === 'string' ? raw.own_bid_status : null;
+  const ownBidStatus: WishlistBidStatus | null =
+    ownStatusStr === 'active' ||
+    ownStatusStr === 'outbid' ||
+    ownStatusStr === 'won_pending_payment' ||
+    ownStatusStr === 'paid' ||
+    ownStatusStr === 'defaulted'
+      ? ownStatusStr
+      : null;
+
+  return {
+    id: raw.id,
+    productId: raw.product_id,
+    startedAt: typeof raw.started_at === 'string' ? raw.started_at : '',
+    endsAt: typeof raw.ends_at === 'string' ? raw.ends_at : '',
+    status,
+    startingPriceNgn: Math.max(0, Math.round(Number(raw.starting_price_ngn) || 0)),
+    minIncrementNgn: Math.max(1, Math.round(Number(raw.min_increment_ngn) || 1000)),
+    currentHighestBidNgn:
+      raw.current_highest_bid_ngn === null || raw.current_highest_bid_ngn === undefined
+        ? null
+        : Math.max(0, Math.round(Number(raw.current_highest_bid_ngn) || 0)),
+    winnerPaymentDueAt:
+      typeof raw.winner_payment_due_at === 'string' ? raw.winner_payment_due_at : null,
+    startedBySelf: Boolean(raw.started_by_self),
+    checkoutAllowed: Boolean(raw.checkout_allowed),
+    ownBidId: typeof raw.own_bid_id === 'string' ? raw.own_bid_id : null,
+    ownBidAmountNgn:
+      raw.own_bid_amount_ngn === null || raw.own_bid_amount_ngn === undefined
+        ? null
+        : Math.max(0, Math.round(Number(raw.own_bid_amount_ngn) || 0)),
+    ownBidStatus,
+    ownPaymentDueAt:
+      typeof raw.own_payment_due_at === 'string' ? raw.own_payment_due_at : null,
+  };
+}
+
 export function WishlistProvider({ children }: { children: ReactNode }) {
   const { products: storeProducts } = useStore();
   const [wishlistId] = useState<string>(() => getOrCreateWishlistUuid());
@@ -288,6 +361,9 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
   const [contestsByProductId, setContestsByProductId] = useState<
     Record<string, WishlistContest>
   >(() => readStoredContests());
+  const [bidLotsByProductId, setBidLotsByProductId] = useState<
+    Record<string, WishlistBidLot | null>
+  >({});
   const [notifications, setNotifications] = useState<WishlistNotification[]>(
     [],
   );
@@ -298,6 +374,7 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
 
   const syncedItemsRef = useRef<Set<string>>(new Set());
   const inFlightSyncRef = useRef<Map<string, Promise<boolean>>>(new Map());
+  const inFlightLotRef = useRef<Map<string, Promise<WishlistBidLot | null>>>(new Map());
 
   useEffect(() => {
     return repository.subscribe(() => {
@@ -483,26 +560,85 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
     }
   }, [wishlistId]);
 
-  // Fetch notifications on mount, when drawer opens, and periodically while browsing wishlisted items
+  const refreshBidLot = useCallback(
+    async (productId: string): Promise<WishlistBidLot | null> => {
+      if (!UUID_PATTERN.test(wishlistId) || !UUID_PATTERN.test(productId)) {
+        return null;
+      }
+
+      const existingFlight = inFlightLotRef.current.get(productId);
+      if (existingFlight) return existingFlight;
+
+      const req = (async () => {
+        try {
+          const params = new URLSearchParams({
+            wishlist_id: wishlistId,
+            product_id: productId,
+          });
+          const res = await fetch(`/api/wishlist/lots?${params}`, {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            cache: 'no-store',
+          });
+          if (!res.ok) return null;
+          const payload = (await res.json().catch(() => null)) as {
+            lot?: RawBidLotPayload | null;
+          } | null;
+          const mapped = mapRawBidLot(payload?.lot ?? null);
+          setBidLotsByProductId((prev) => ({
+            ...prev,
+            [productId]: mapped,
+          }));
+          return mapped;
+        } catch {
+          return null;
+        } finally {
+          inFlightLotRef.current.delete(productId);
+        }
+      })();
+
+      inFlightLotRef.current.set(productId, req);
+      return req;
+    },
+    [wishlistId],
+  );
+
+  const refreshWishlistedBidLots = useCallback(async () => {
+    const validIds = itemIds.filter((id) => UUID_PATTERN.test(id));
+    if (validIds.length === 0) return;
+    await Promise.allSettled(validIds.map((id) => refreshBidLot(id)));
+  }, [itemIds, refreshBidLot]);
+
+  // Fetch notifications and bid lots on mount, when drawer opens, and periodically while browsing wishlisted items
   useEffect(() => {
     void refreshNotifications();
-  }, [refreshNotifications, repoVersion]);
+    void refreshWishlistedBidLots();
+  }, [refreshNotifications, refreshWishlistedBidLots, repoVersion]);
 
   useEffect(() => {
     if (isWishlistOpen) {
       void refreshNotifications();
+      void refreshWishlistedBidLots();
     }
-  }, [isWishlistOpen, refreshNotifications]);
+  }, [isWishlistOpen, refreshNotifications, refreshWishlistedBidLots]);
 
   useEffect(() => {
     if (itemIds.length === 0) return;
-    const intervalId = window.setInterval(() => {
+    const notifInterval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void refreshNotifications();
       }
     }, 25000);
-    return () => window.clearInterval(intervalId);
-  }, [itemIds.length, refreshNotifications]);
+    const lotInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshWishlistedBidLots();
+      }
+    }, 10000);
+    return () => {
+      window.clearInterval(notifInterval);
+      window.clearInterval(lotInterval);
+    };
+  }, [itemIds.length, refreshNotifications, refreshWishlistedBidLots]);
 
   const storeById = useMemo(() => {
     const map: Record<string, Product> = {};
@@ -594,11 +730,27 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
     return resolvedList;
   }, [itemIds, liveById, storeById, snapshotById]);
 
-  // Keep a 1-second clock running only when at least one active contest countdown exists
+  // Keep a 1-second clock running whenever at least one active contest or payment window exists
   const hasAnyActiveContest = useMemo(() => {
     const current = Date.now();
     for (const contest of Object.values(contestsByProductId)) {
       if (Date.parse(contest.expiresAt) > current) return true;
+    }
+    for (const lot of Object.values(bidLotsByProductId)) {
+      if (!lot) continue;
+      if (lot.status === 'active' && Date.parse(lot.endsAt) > current) {
+        return true;
+      }
+      if (
+        lot.ownBidStatus === 'won_pending_payment' &&
+        lot.ownPaymentDueAt &&
+        Date.parse(lot.ownPaymentDueAt) > current
+      ) {
+        return true;
+      }
+      if (lot.winnerPaymentDueAt && Date.parse(lot.winnerPaymentDueAt) > current) {
+        return true;
+      }
     }
     for (const notif of notifications) {
       if (notif.eventType === 'contest_started') {
@@ -609,7 +761,7 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
       }
     }
     return false;
-  }, [contestsByProductId, notifications]);
+  }, [contestsByProductId, bidLotsByProductId, notifications]);
 
   useEffect(() => {
     if (!hasAnyActiveContest) return;
@@ -870,6 +1022,7 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
           [product.id]: mapped,
         }));
         setNowMs(Date.now());
+        await refreshBidLot(product.id);
         void refreshNotifications();
 
         return { ok: true, contest: mapped };
@@ -880,7 +1033,93 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
         };
       }
     },
-    [itemIds, wishlistId, syncWishlistMembership, refreshNotifications],
+    [
+      itemIds,
+      wishlistId,
+      syncWishlistMembership,
+      refreshBidLot,
+      refreshNotifications,
+    ],
+  );
+
+  const placeBid = useCallback(
+    async (productId: string, amountNgn: number): Promise<PlaceBidResult> => {
+      if (!itemIds.includes(productId)) {
+        return {
+          ok: false,
+          error: 'Save this garment to your wishlist before bidding.',
+        };
+      }
+
+      if (!alertsByProductId[productId]?.registered) {
+        return {
+          ok: false,
+          error:
+            'Save an email or Instagram alert contact for this garment before bidding.',
+        };
+      }
+
+      if (!Number.isSafeInteger(amountNgn) || amountNgn <= 0) {
+        return {
+          ok: false,
+          error: 'Enter a whole Naira bid amount.',
+        };
+      }
+
+      const synced = await syncWishlistMembership(productId, true);
+      if (!synced) {
+        return {
+          ok: false,
+          error:
+            'Could not verify wishlist membership with the server. Please try again.',
+        };
+      }
+
+      try {
+        const res = await fetch('/api/wishlist/bids', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            wishlist_id: wishlistId,
+            product_id: productId,
+            amount_ngn: amountNgn,
+          }),
+        });
+
+        const payload = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+
+        if (!res.ok) {
+          await refreshBidLot(productId);
+          return {
+            ok: false,
+            error: payload?.error ?? 'Could not place your bid.',
+          };
+        }
+
+        const updatedLot = await refreshBidLot(productId);
+        setNowMs(Date.now());
+        void refreshNotifications();
+        return { ok: true, lot: updatedLot };
+      } catch {
+        return {
+          ok: false,
+          error: 'Network error while placing your bid. Please try again.',
+        };
+      }
+    },
+    [
+      itemIds,
+      alertsByProductId,
+      wishlistId,
+      syncWishlistMembership,
+      refreshBidLot,
+      refreshNotifications,
+    ],
   );
 
   const markAllNotificationsSeen = useCallback(() => {
@@ -921,6 +1160,28 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
         return { kind: 'none' };
       }
 
+      const authoritativeLot = bidLotsByProductId[productId];
+      if (authoritativeLot) {
+        const endsMs = Date.parse(authoritativeLot.endsAt);
+        if (
+          authoritativeLot.status === 'active' &&
+          Number.isFinite(endsMs) &&
+          endsMs > nowMs
+        ) {
+          return {
+            kind: authoritativeLot.startedBySelf
+              ? 'contested_by_self'
+              : 'contested_by_other',
+            startedAt: authoritativeLot.startedAt,
+            expiresAt: authoritativeLot.endsAt,
+            remainingMs: endsMs - nowMs,
+          };
+        }
+        if (authoritativeLot.status !== 'active') {
+          return { kind: 'none' };
+        }
+      }
+
       // Check notifications from other buyers first
       const contestNotif = notifications.find(
         (n) => n.productId === productId && n.eventType === 'contest_started',
@@ -958,7 +1219,7 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
 
       return { kind: 'none' };
     },
-    [itemIds, notifications, contestsByProductId, nowMs],
+    [itemIds, bidLotsByProductId, notifications, contestsByProductId, nowMs],
   );
 
   const value = useMemo<WishlistContextValue>(
@@ -970,6 +1231,7 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
       isWishlistOpen,
       savedContact,
       alertsByProductId,
+      bidLotsByProductId,
       notifications,
       unreadNotifications,
       nowMs,
@@ -982,6 +1244,9 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
       hasItem,
       registerAlert,
       startContest,
+      placeBid,
+      refreshBidLot,
+      refreshWishlistedBidLots,
       refreshNotifications,
       markAllNotificationsSeen,
       getContestState,
@@ -994,6 +1259,7 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
       isWishlistOpen,
       savedContact,
       alertsByProductId,
+      bidLotsByProductId,
       notifications,
       unreadNotifications,
       nowMs,
@@ -1006,6 +1272,9 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
       hasItem,
       registerAlert,
       startContest,
+      placeBid,
+      refreshBidLot,
+      refreshWishlistedBidLots,
       refreshNotifications,
       markAllNotificationsSeen,
       getContestState,
