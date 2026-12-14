@@ -1391,13 +1391,16 @@ async function handlePaystackWebhook(
 
   const isAlreadyConfirmed =
     normalizedOrderStatus === 'paid' || normalizedOrderStatus === 'confirmed';
-  const expectedKobo = nairaToKobo(Math.round(Number(order.amount_ngn)));
+  const orderAmountNgn = Number(order.amount_ngn);
+  const expectedKobo =
+    Number.isSafeInteger(orderAmountNgn) && orderAmountNgn > 0
+      ? nairaToKobo(orderAmountNgn)
+      : Number.NaN;
   const rawPaidAmount = Number(tx.amount);
-  const paidKobo = Math.round(rawPaidAmount);
+  const paidKobo = rawPaidAmount;
   if (
-    !Number.isFinite(expectedKobo) ||
-    expectedKobo <= 0 ||
-    !Number.isInteger(rawPaidAmount) ||
+    !Number.isSafeInteger(expectedKobo) ||
+    !Number.isSafeInteger(rawPaidAmount) ||
     paidKobo <= 0 ||
     paidKobo !== expectedKobo
   ) {
@@ -1457,13 +1460,46 @@ async function handlePaystackWebhook(
   if (!rpcRes.ok) {
     const rpcErrText = await rpcRes.text();
     const lowerErr = rpcErrText.toLowerCase();
-    if (
+    const stockConflict =
       rpcRes.status === 409 ||
       lowerErr.includes('sold') ||
       lowerErr.includes('stock') ||
       lowerErr.includes('conflict') ||
-      lowerErr.includes('unavailable')
-    ) {
+      lowerErr.includes('unavailable');
+    if (stockConflict) {
+      const latestOrderRes = await supabaseRestFetch(
+        supabaseConfig,
+        `orders?select=*&order_reference=eq.${encodeURIComponent(order.order_reference)}&limit=1`,
+        { method: 'GET' },
+      );
+      if (!latestOrderRes.ok) {
+        return jsonResponse(
+          { error: 'Could not confirm order retry state.' },
+          502,
+        );
+      }
+
+      const latestOrders = (await latestOrderRes.json().catch(() => null)) as
+        | SupabaseOrderRecord[]
+        | null;
+      const latestOrder = latestOrders?.[0];
+      const latestStatus = String(latestOrder?.status ?? '')
+        .trim()
+        .toLowerCase();
+      if (
+        latestOrder &&
+        (latestStatus === 'paid' || latestStatus === 'confirmed')
+      ) {
+        const syncResult = await markOrderPaidAndProductsSold(
+          supabaseConfig,
+          latestOrder,
+        );
+        if (!syncResult.ok) {
+          return jsonResponse({ error: syncResult.message }, 500);
+        }
+        return jsonResponse({ received: true, already_confirmed: true }, 200);
+      }
+
       await flagOrderResolutionRequired(supabaseConfig, order.order_reference);
       return jsonResponse({ received: true, resolution_required: true }, 200);
     }
