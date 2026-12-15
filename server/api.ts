@@ -581,6 +581,45 @@ function isProductRowReserved(row: SupabaseProductRecord): boolean {
   return false;
 }
 
+async function getActiveWishlistBidProductIds(
+  config: { supabaseUrl: string; serviceRoleKey: string },
+  productIds: string[],
+): Promise<Set<string>> {
+  const inClause = productIds.map((id) => `"${id}"`).join(',');
+  const response = await supabaseRestFetch(
+    config,
+    `wishlist_contests?select=*&product_id=in.(${encodeURIComponent(inClause)})&status=eq.active`,
+    { method: 'GET' },
+  );
+  // Bidding is optional for standard checkout; an unavailable bidding table
+  // must not prevent checkout, but any open lot returned here still does.
+  if (!response.ok) return new Set();
+
+  const contests = (await response.json()) as Array<{
+    product_id?: unknown;
+    status?: unknown;
+    ends_at?: unknown;
+    expires_at?: unknown;
+  }>;
+  const now = Date.now();
+  return new Set(
+    contests.flatMap((contest) => {
+      if (
+        typeof contest.product_id !== 'string' ||
+        contest.status !== 'active'
+      ) {
+        return [];
+      }
+      const expiry = contest.ends_at ?? contest.expires_at;
+      if (typeof expiry === 'string') {
+        const expiresAt = Date.parse(expiry);
+        if (Number.isFinite(expiresAt) && expiresAt <= now) return [];
+      }
+      return [contest.product_id];
+    }),
+  );
+}
+
 function parseMissingColumnFromPostgrestError(
   message: string,
 ): string | null {
@@ -995,62 +1034,82 @@ async function handleCheckoutInit(
     );
   }
 
-  const authorizations = await Promise.all(
-    productIds.map(async (productId) => {
-      const response = await supabaseRestFetch(
-        supabaseConfig,
-        'rpc/authorize_wishlist_checkout',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            p_wishlist_id: wishlistId,
-            p_product_id: productId,
-            p_bid_id: productId === productIds[0] ? bidId : null,
-          }),
-        },
-      );
-      if (!response.ok) return { productId, ok: false as const };
-      return {
-        productId,
-        ok: true as const,
-        authorization: (await response.json()) as {
-          allowed?: boolean;
-          reason?: string;
-          price_ngn?: number;
-          mode?: string;
-          bid_id?: string;
-        },
-      };
-    }),
-  );
-  if (authorizations.some((entry) => !entry.ok)) {
-    return jsonResponse({ error: 'Could not verify bidding eligibility.' }, 502);
-  }
-  const authorizationById = new Map(
-    authorizations.flatMap((entry) =>
-      entry.ok ? [[entry.productId, entry.authorization] as const] : [],
-    ),
-  );
-  const unauthorized = productIds.filter(
-    (productId) => !authorizationById.get(productId)?.allowed,
-  );
-  if (unauthorized.length > 0) {
-    const reason = unauthorized.some(
-      (id) => authorizationById.get(id)?.reason === 'bidding_open',
-    )
-      ? 'Bidding is open for this garment. Place a bid before checkout.'
-      : 'This garment can only be checked out by the contest starter or current winning bidder.';
-    return jsonResponse(
+  const authorizationById = new Map<
+    string,
+    {
+      allowed?: boolean;
+      reason?: string;
+      price_ngn?: number;
+      mode?: string;
+      bid_id?: string;
+    }
+  >();
+  if (bidId) {
+    const response = await supabaseRestFetch(
+      supabaseConfig,
+      'rpc/authorize_wishlist_checkout',
       {
-        error: reason,
-        unavailableItems: unauthorized.map((id) => ({
-          id,
-          name: productById.get(id)?.name ?? 'Archive garment',
-          reason: 'bidding',
-        })),
+        method: 'POST',
+        body: JSON.stringify({
+          p_wishlist_id: wishlistId,
+          p_product_id: productIds[0],
+          p_bid_id: bidId,
+        }),
       },
-      409,
     );
+    if (!response.ok) {
+      return jsonResponse(
+        { error: 'Could not verify bidding eligibility.' },
+        502,
+      );
+    }
+    const authorization = (await response.json()) as {
+      allowed?: boolean;
+      reason?: string;
+      price_ngn?: number;
+      mode?: string;
+      bid_id?: string;
+    };
+    authorizationById.set(productIds[0], authorization);
+    if (!authorization.allowed) {
+      return jsonResponse(
+        {
+          error:
+            authorization.reason === 'bidding_open'
+              ? 'Bidding is open for this garment. Place a bid before checkout.'
+              : 'This garment can only be checked out by the contest starter or current winning bidder.',
+          unavailableItems: [
+            {
+              id: productIds[0],
+              name: productById.get(productIds[0])?.name ?? 'Archive garment',
+              reason: 'bidding',
+            },
+          ],
+        },
+        409,
+      );
+    }
+  } else {
+    const openBidProductIds = await getActiveWishlistBidProductIds(
+      supabaseConfig,
+      productIds,
+    );
+    const productsWithOpenBids = productIds.filter((id) =>
+      openBidProductIds.has(id),
+    );
+    if (productsWithOpenBids.length > 0) {
+      return jsonResponse(
+        {
+          error: 'Bidding is open for this garment. Place a bid before checkout.',
+          unavailableItems: productsWithOpenBids.map((id) => ({
+            id,
+            name: productById.get(id)?.name ?? 'Archive garment',
+            reason: 'bidding',
+          })),
+        },
+        409,
+      );
+    }
   }
 
   const nowIso = new Date().toISOString();
