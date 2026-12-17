@@ -125,7 +125,16 @@ export function Footer() {
         <div className="mt-14 border-t border-hairline-dark pt-10 flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
           <Wordmark variant="footer" tone="light" />
           <p className="text-xs text-footer-muted">
-            © {currentYear} Homeboys*. Built by Native Studios.
+            © {currentYear} Homeboys*. Built by{' '}
+            <a
+              href="https://www.instagram.com/luka_ws_bored?lqvp=MXJxdDFnZGpzdXRk&utm_source=qr"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-footer-text underline underline-offset-4 transition-opacity duration-150 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-footer-text"
+            >
+              Luka_ws_Bored
+            </a>
+            .
           </p>
         </div>
       </div>
