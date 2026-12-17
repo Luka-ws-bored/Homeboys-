@@ -73,7 +73,7 @@ export interface ProductFilters {
   gender?: Gender;
   condition?: Condition;
   size?: string;
-  availability?: 'all' | 'available';
+  availability?: 'all' | 'available' | 'sold';
   onlyNew?: boolean;
   search?: string;
   sort?: SortOption;
@@ -103,6 +103,26 @@ export interface NewLookbookEntryInput {
   lookImageFile?: File | null;
   taggedProductIds: string[];
   pins?: Pin[];
+}
+
+export interface StudioVideo {
+  id: string;
+  title: string;
+  caption?: string;
+  videoUrl: string;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt?: string;
+  isSeedFallback?: boolean;
+}
+
+export interface NewStudioVideoInput {
+  title: string;
+  caption?: string;
+  videoUrl: string;
+  videoFile?: File | null;
+  sortOrder?: number;
+  isActive?: boolean;
 }
 
 export interface WishlistAlertContact {

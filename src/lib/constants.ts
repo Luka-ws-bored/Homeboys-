@@ -25,3 +25,6 @@ export const CONDITION_LABELS = {
   gently_worn: 'Gently Worn',
   distressed: 'Distressed',
 } as const;
+
+export const SEED_STUDIO_VIDEO_URL =
+  '/assets/aistudio/1f36d9da-fec2-473d-924d-8d28b1fd9715_13dda9b1.mp4';

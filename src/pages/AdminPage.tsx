@@ -1,4 +1,4 @@
-import { Download, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Download, X } from 'lucide-react';
 import {
   useEffect,
   useRef,
@@ -21,7 +21,7 @@ import {
   exportLookbookCsv,
   exportProductsCsv,
 } from '../lib/csvExport';
-import { readImageFileAsDataUrl } from '../lib/imageUpload';
+import { readImageFileAsDataUrl, validateVideoFile } from '../lib/imageUpload';
 import { formatNaira } from '../lib/money';
 import { isSupabaseConfigured, supabaseConfigError } from '../lib/supabase';
 import type {
@@ -32,6 +32,7 @@ import type {
   Product,
   ProductCategory,
   ProductStatus,
+  StudioVideo,
 } from '../types';
 
 const CONDITION_OPTIONS: Condition[] = ['Mint', 'Gently Worn', 'Distressed'];
@@ -48,8 +49,11 @@ export function AdminPage() {
   const {
     products,
     looks,
+    studioVideos,
+    studioVideosSetupIssue,
     loading: storeLoading,
     error: storeError,
+    refresh,
     addProduct,
     updateProduct,
     deleteProduct,
@@ -57,6 +61,11 @@ export function AdminPage() {
     addLook,
     updateLook,
     deleteLook,
+    addStudioVideo,
+    updateStudioVideo,
+    toggleStudioVideoActive,
+    reorderStudioVideos,
+    deleteStudioVideo,
   } = useStore();
 
   // Supabase Auth session state
@@ -119,6 +128,35 @@ export function AdminPage() {
   const [savedLookVerb, setSavedLookVerb] = useState<'Saved' | 'Updated'>(
     'Saved',
   );
+
+  // Studio carousel video form state (supports Add & Edit)
+  const videoFileRef = useRef<HTMLInputElement>(null);
+  const videoObjectUrlRef = useRef<string | null>(null);
+  const [editingVideoId, setEditingVideoId] = useState<string | null>(null);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoUrl, setVideoUrl] = useState('');
+  const [videoFileName, setVideoFileName] = useState('');
+  const [videoTitle, setVideoTitle] = useState('');
+  const [videoCaption, setVideoCaption] = useState('');
+  const [videoSortOrderInput, setVideoSortOrderInput] = useState('');
+  const [videoIsActive, setVideoIsActive] = useState(true);
+  const [videoSaving, setVideoSaving] = useState(false);
+  const [videoError, setVideoError] = useState('');
+  const [videoManageError, setVideoManageError] = useState('');
+  const [recheckingVideoSetup, setRecheckingVideoSetup] = useState(false);
+  const [savedVideoTitle, setSavedVideoTitle] = useState('');
+  const [savedVideoVerb, setSavedVideoVerb] = useState<'Saved' | 'Updated'>(
+    'Saved',
+  );
+
+  useEffect(() => {
+    return () => {
+      if (videoObjectUrlRef.current) {
+        URL.revokeObjectURL(videoObjectUrlRef.current);
+        videoObjectUrlRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -631,6 +669,185 @@ export function AdminPage() {
     }
   };
 
+  const revokeVideoPreviewUrl = () => {
+    if (videoObjectUrlRef.current) {
+      URL.revokeObjectURL(videoObjectUrlRef.current);
+      videoObjectUrlRef.current = null;
+    }
+  };
+
+  const resetVideoForm = () => {
+    revokeVideoPreviewUrl();
+    setEditingVideoId(null);
+    setVideoFile(null);
+    setVideoUrl('');
+    setVideoFileName('');
+    setVideoTitle('');
+    setVideoCaption('');
+    setVideoSortOrderInput('');
+    setVideoIsActive(true);
+    if (videoFileRef.current) videoFileRef.current.value = '';
+  };
+
+  const handleVideoFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setVideoError('');
+    try {
+      validateVideoFile(file);
+      revokeVideoPreviewUrl();
+      const previewUrl = URL.createObjectURL(file);
+      videoObjectUrlRef.current = previewUrl;
+      setVideoFile(file);
+      setVideoUrl(previewUrl);
+      setVideoFileName(file.name);
+    } catch (err) {
+      setVideoFile(null);
+      if (videoFileRef.current) videoFileRef.current.value = '';
+      setVideoError(
+        err instanceof Error ? err.message : 'Unable to load studio video.',
+      );
+    }
+  };
+
+  const handleStartEditVideo = (video: StudioVideo) => {
+    revokeVideoPreviewUrl();
+    setEditingVideoId(video.id);
+    setVideoFile(null);
+    setVideoUrl(video.videoUrl);
+    setVideoFileName('');
+    setVideoTitle(video.title);
+    setVideoCaption(video.caption ?? '');
+    setVideoSortOrderInput(String(video.sortOrder));
+    setVideoIsActive(video.isActive);
+    setVideoError('');
+    setSavedVideoTitle('');
+    if (videoFileRef.current) videoFileRef.current.value = '';
+    const heading = document.getElementById('admin-video-heading');
+    heading?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleVideoSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setVideoError('');
+    setSavedVideoTitle('');
+
+    if (!videoFile && !videoUrl) {
+      setVideoError('Upload a studio video file first.');
+      return;
+    }
+    if (!videoTitle.trim()) {
+      setVideoError('Enter a video title.');
+      return;
+    }
+
+    const parsedOrder = videoSortOrderInput.trim()
+      ? Number.parseInt(videoSortOrderInput.trim(), 10)
+      : undefined;
+    if (
+      parsedOrder !== undefined &&
+      (!Number.isFinite(parsedOrder) || parsedOrder < 1)
+    ) {
+      setVideoError('Sort order must be a whole number starting from 1.');
+      return;
+    }
+
+    const payload = {
+      title: videoTitle,
+      caption: videoCaption.trim() || undefined,
+      videoUrl: videoFile ? '' : videoUrl,
+      videoFile,
+      sortOrder: parsedOrder,
+      isActive: videoIsActive,
+    };
+
+    setVideoSaving(true);
+    try {
+      const saved = editingVideoId
+        ? await updateStudioVideo(editingVideoId, payload)
+        : await addStudioVideo(payload);
+
+      setSavedVideoVerb(editingVideoId ? 'Updated' : 'Saved');
+      setSavedVideoTitle(saved.title);
+      resetVideoForm();
+    } catch (err) {
+      setVideoError(
+        err instanceof Error ? err.message : 'Could not save studio video.',
+      );
+    } finally {
+      setVideoSaving(false);
+    }
+  };
+
+  const handleRecheckVideoSetup = async () => {
+    setRecheckingVideoSetup(true);
+    setVideoError('');
+    setVideoManageError('');
+    try {
+      await refresh();
+    } finally {
+      setRecheckingVideoSetup(false);
+    }
+  };
+
+  const handleToggleVideoActive = async (videoId: string) => {
+    setVideoManageError('');
+    setActionError('');
+    setBusyItemId(videoId);
+    try {
+      await toggleStudioVideoActive(videoId);
+    } catch (err) {
+      setVideoManageError(
+        err instanceof Error
+          ? err.message
+          : 'Could not update video visibility.',
+      );
+    } finally {
+      setBusyItemId(null);
+    }
+  };
+
+  const handleMoveVideo = async (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= studioVideos.length) return;
+    const reordered = [...studioVideos];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIndex, 0, moved);
+
+    setVideoManageError('');
+    setActionError('');
+    setBusyItemId(moved.id);
+    try {
+      await reorderStudioVideos(reordered.map((v) => v.id));
+    } catch (err) {
+      setVideoManageError(
+        err instanceof Error
+          ? err.message
+          : 'Could not reorder studio videos.',
+      );
+    } finally {
+      setBusyItemId(null);
+    }
+  };
+
+  const handleDeleteVideo = async (videoId: string) => {
+    setVideoManageError('');
+    setActionError('');
+    setBusyItemId(videoId);
+    try {
+      await deleteStudioVideo(videoId);
+      if (editingVideoId === videoId) {
+        resetVideoForm();
+      }
+    } catch (err) {
+      setVideoManageError(
+        err instanceof Error ? err.message : 'Could not delete studio video.',
+      );
+    } finally {
+      setBusyItemId(null);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-12">
       <header className="flex flex-col gap-4 border-b border-line pb-8 sm:flex-row sm:items-end sm:justify-between">
@@ -646,7 +863,9 @@ export function AdminPage() {
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
           <span className="tabular-nums">
-            {products.length} products · {looks.length} looks
+            {products.length} products · {looks.length} looks ·{' '}
+            {studioVideos.length}{' '}
+            {studioVideos.length === 1 ? 'video' : 'videos'}
           </span>
           <button
             type="button"
@@ -1560,6 +1779,357 @@ export function AdminPage() {
                       >
                         Delete
                       </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* Studio carousel videos (Upload / Edit & Manage) */}
+      <div className="mt-14 grid grid-cols-1 gap-12 border-t border-line pt-12 lg:grid-cols-2 lg:gap-14">
+        <section aria-labelledby="admin-video-heading" className="text-left">
+          <div className="flex items-start justify-between gap-4 border-b border-line pb-4">
+            <div>
+              <h2
+                id="admin-video-heading"
+                className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-normal leading-[1.15] text-ink"
+              >
+                {editingVideoId ? 'Edit studio video' : 'Add studio video'}
+              </h2>
+              <p className="mt-2 text-xs text-muted">
+                {editingVideoId
+                  ? 'Update title, caption, display order, or replace the looping reel video.'
+                  : 'Upload an MP4, WebM, or MOV reel to homeboys-media/videos/ for the homepage video carousel.'}
+              </p>
+            </div>
+            {editingVideoId && (
+              <button
+                type="button"
+                onClick={resetVideoForm}
+                className="inline-flex min-h-11 shrink-0 items-center border border-line bg-surface px-3 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-75 cursor-pointer"
+              >
+                Cancel edit
+              </button>
+            )}
+          </div>
+
+          {studioVideosSetupIssue && (
+            <div
+              role="status"
+              className="mt-5 flex flex-col gap-3 border border-line bg-surface-alt px-3.5 py-3 text-xs leading-[1.5] text-ink sm:flex-row sm:items-center sm:justify-between"
+            >
+              <span>{studioVideosSetupIssue}</span>
+              <button
+                type="button"
+                disabled={recheckingVideoSetup}
+                onClick={() => void handleRecheckVideoSetup()}
+                className="inline-flex min-h-9 shrink-0 items-center border border-line bg-surface px-3 py-1.5 text-xs text-ink transition-opacity duration-150 hover:opacity-75 disabled:opacity-50 cursor-pointer"
+              >
+                {recheckingVideoSetup ? 'Checking...' : 'Re-check'}
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={handleVideoSubmit} className="mt-6 space-y-5">
+            <div>
+              <label
+                htmlFor="admin-studio-video-file"
+                className="block text-xs font-medium text-ink"
+              >
+                Studio video file
+              </label>
+
+              <div className="mt-2 flex flex-col gap-4 sm:flex-row sm:items-start">
+                <div className="aspect-[4/5] w-36 shrink-0 overflow-hidden border border-line bg-surface-alt">
+                  {videoUrl ? (
+                    <video
+                      src={videoUrl}
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      controls
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center p-3 text-center text-[11px] text-muted">
+                      Video preview
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex-1 space-y-2.5">
+                  <input
+                    ref={videoFileRef}
+                    id="admin-studio-video-file"
+                    type="file"
+                    accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v"
+                    onChange={handleVideoFileChange}
+                    className="block w-full text-xs text-muted file:mr-3 file:min-h-11 file:border file:border-line file:bg-surface file:px-4 file:py-2 file:font-mono file:text-xs file:text-ink file:cursor-pointer hover:file:bg-surface-alt"
+                  />
+                  {videoFileName ? (
+                    <p className="text-xs text-muted break-all">
+                      Selected: {videoFileName}
+                    </p>
+                  ) : editingVideoId && videoUrl ? (
+                    <p className="text-xs text-muted">
+                      Using current saved video unless you select a new file.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted">
+                      MP4, WebM, or MOV up to 50 MB. Plays muted &amp; looping on
+                      the homepage.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-video-title"
+                className="block text-xs font-medium text-ink"
+              >
+                Video title
+              </label>
+              <input
+                id="admin-video-title"
+                type="text"
+                value={videoTitle}
+                onChange={(e) => setVideoTitle(e.target.value)}
+                placeholder="Lagos Studio Reel 01"
+                className="mt-2 min-h-11 w-full border border-line bg-surface px-3.5 py-2 text-sm text-ink focus:border-ink focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="admin-video-caption"
+                  className="block text-xs font-medium text-ink"
+                >
+                  Caption (optional)
+                </label>
+                <input
+                  id="admin-video-caption"
+                  type="text"
+                  value={videoCaption}
+                  onChange={(e) => setVideoCaption(e.target.value)}
+                  placeholder="One-of-one archive in motion."
+                  className="mt-2 min-h-11 w-full border border-line bg-surface px-3.5 py-2 text-sm text-ink focus:border-ink focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="admin-video-order"
+                  className="block text-xs font-medium text-ink"
+                >
+                  Order
+                </label>
+                <input
+                  id="admin-video-order"
+                  type="number"
+                  min={1}
+                  inputMode="numeric"
+                  value={videoSortOrderInput}
+                  onChange={(e) => setVideoSortOrderInput(e.target.value)}
+                  placeholder={String(studioVideos.length + 1)}
+                  className="mt-2 min-h-11 w-full border border-line bg-surface px-3.5 py-2 text-sm tabular-nums text-ink focus:border-ink focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 border border-line bg-surface px-3.5 py-2.5 text-xs text-ink">
+              <input
+                type="checkbox"
+                checked={videoIsActive}
+                onChange={(e) => setVideoIsActive(e.target.checked)}
+                className="h-4 w-4 shrink-0 accent-ink cursor-pointer"
+              />
+              <span>Active in homepage video carousel</span>
+            </label>
+
+            {videoError && (
+              <p
+                role="alert"
+                className="text-xs text-ink bg-surface-alt border border-line px-3.5 py-2.5"
+              >
+                {videoError}
+              </p>
+            )}
+
+            {savedVideoTitle && (
+              <div className="animate-panel-enter border border-line bg-surface-alt px-4 py-3 text-xs text-ink flex flex-wrap items-center justify-between gap-3">
+                <span>
+                  {savedVideoVerb} &ldquo;{savedVideoTitle}&rdquo; in studio
+                  carousel.
+                </span>
+                <Link
+                  to="/"
+                  className="underline underline-offset-4 hover:opacity-75"
+                >
+                  View on homepage
+                </Link>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={videoSaving}
+              className="inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85 disabled:opacity-50 cursor-pointer"
+            >
+              {videoSaving
+                ? editingVideoId
+                  ? 'Updating video...'
+                  : 'Uploading video...'
+                : editingVideoId
+                  ? 'Update studio video'
+                  : 'Save studio video'}
+            </button>
+          </form>
+        </section>
+
+        <section
+          aria-labelledby="manage-videos-heading"
+          className="text-left"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
+            <div>
+              <h2
+                id="manage-videos-heading"
+                className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-normal leading-[1.15] text-ink"
+              >
+                Manage studio videos
+              </h2>
+              <p className="mt-1.5 text-xs text-muted">
+                Reorder carousel slides, toggle active status, replace video
+                files, or remove clips.
+              </p>
+            </div>
+            <span className="text-xs tabular-nums text-muted">
+              {studioVideos.length}
+            </span>
+          </div>
+
+          {videoManageError && (
+            <p
+              role="alert"
+              className="mt-4 text-xs leading-[1.5] text-ink bg-surface-alt border border-line px-3.5 py-2.5"
+            >
+              {videoManageError}
+            </p>
+          )}
+
+          {storeLoading ? (
+            <p className="py-8 text-xs text-muted">Loading studio videos...</p>
+          ) : studioVideos.length === 0 ? (
+            <p className="py-8 text-xs text-muted">
+              No studio videos currently configured.
+            </p>
+          ) : (
+            <ul className="divide-y divide-line border-b border-line">
+              {studioVideos.map((video, index) => {
+                const isEditing = editingVideoId === video.id;
+                const isBusy = busyItemId === video.id;
+                const isSeedFallback = Boolean(video.isSeedFallback);
+
+                return (
+                  <li
+                    key={video.id}
+                    className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <video
+                        src={video.videoUrl}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="h-14 w-11 shrink-0 bg-surface-alt object-cover"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-normal text-ink">
+                          {String(index + 1).padStart(2, '0')} · {video.title}
+                        </p>
+                        {video.caption && (
+                          <p className="mt-0.5 truncate text-xs text-muted">
+                            {video.caption}
+                          </p>
+                        )}
+                        <p className="mt-0.5 text-xs text-muted">
+                          {video.isActive ? 'Active' : 'Hidden'}
+                          {isSeedFallback ? ' · Sample seed' : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {!isSeedFallback && studioVideos.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isBusy || index === 0}
+                            onClick={() => void handleMoveVideo(index, -1)}
+                            aria-label={`Move ${video.title} earlier`}
+                            className="inline-flex h-11 w-11 items-center justify-center border border-line bg-surface text-ink transition-opacity duration-150 hover:opacity-75 disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              isBusy || index === studioVideos.length - 1
+                            }
+                            onClick={() => void handleMoveVideo(index, 1)}
+                            aria-label={`Move ${video.title} later`}
+                            className="inline-flex h-11 w-11 items-center justify-center border border-line bg-surface text-ink transition-opacity duration-150 hover:opacity-75 disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowDown
+                              className="h-3.5 w-3.5"
+                              strokeWidth={1.5}
+                            />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleStartEditVideo(video)}
+                        className={`inline-flex min-h-11 items-center border px-3 py-2 text-xs transition-opacity duration-150 hover:opacity-80 disabled:opacity-50 cursor-pointer ${
+                          isEditing
+                            ? 'border-ink bg-surface-alt text-ink'
+                            : 'border-line bg-surface text-ink'
+                        }`}
+                      >
+                        {isEditing ? 'Editing' : 'Edit'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleToggleVideoActive(video.id)}
+                        aria-pressed={video.isActive}
+                        className={`inline-flex min-h-11 items-center border px-3 py-2 text-xs transition-opacity duration-150 hover:opacity-80 disabled:opacity-50 cursor-pointer ${
+                          video.isActive
+                            ? 'border-ink bg-ink text-surface'
+                            : 'border-line bg-surface text-ink'
+                        }`}
+                      >
+                        {video.isActive ? 'Active' : 'Hidden'}
+                      </button>
+                      {!isSeedFallback && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDeleteVideo(video.id)}
+                          aria-label={`Delete ${video.title}`}
+                          className="inline-flex min-h-11 shrink-0 items-center border border-line bg-surface px-3 py-2 text-xs text-ink transition-opacity duration-150 hover:opacity-70 disabled:opacity-50 cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </li>
                 );

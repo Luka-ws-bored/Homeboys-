@@ -2,11 +2,17 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { LookbookCarousel } from '../components/LookbookCarousel';
 import { ProductCard } from '../components/ProductCard';
+import { VideoCarousel } from '../components/VideoCarousel';
 import { useStore } from '../context/StoreContext';
 import type { Product } from '../types';
 
 export function HomePage() {
-  const { products, looks, loading, error } = useStore();
+  const { products, looks, studioVideos, loading, error } = useStore();
+
+  const activeStudioVideos = useMemo(
+    () => studioVideos.filter((video) => video.isActive && Boolean(video.videoUrl)),
+    [studioVideos],
+  );
 
   const productsById = useMemo(
     () =>
@@ -24,10 +30,13 @@ export function HomePage() {
 
   return (
     <div className="bg-surface text-ink">
-      {/* 1. Short editorial intro */}
+      {/* 1. Edge-to-edge looping studio video carousel */}
+      <VideoCarousel videos={activeStudioVideos} />
+
+      {/* 2. Short editorial intro */}
       <section
         data-hero-section
-        className="mx-auto max-w-7xl px-4 pt-10 pb-4 sm:px-6 sm:pt-14 sm:pb-6 lg:px-8"
+        className="mx-auto max-w-7xl px-4 pt-8 pb-4 sm:px-6 sm:pt-12 sm:pb-6 lg:px-8"
       >
         <div className="max-w-xl text-left">
           <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-4xl font-normal leading-[1.15] text-ink text-left text-balance">
@@ -49,7 +58,7 @@ export function HomePage() {
         )}
       </section>
 
-      {/* 2. Shop the look */}
+      {/* 3. Shop the look */}
       <LookbookCarousel looks={looks} productsById={productsById} />
 
       {/* 3. New arrivals + single Shop all CTA */}

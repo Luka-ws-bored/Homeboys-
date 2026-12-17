@@ -8,17 +8,22 @@ import {
   type ReactNode,
 } from 'react';
 import { repository } from '../data/repository';
+import { DEFAULT_SEED_STUDIO_VIDEO } from '../data/supabaseRepository';
 import { isSupabaseConfigured, supabaseConfigError } from '../lib/supabase';
 import type {
   LookbookEntry,
   NewLookbookEntryInput,
   NewProductInput,
+  NewStudioVideoInput,
   Product,
+  StudioVideo,
 } from '../types';
 
 interface StoreContextValue {
   products: Product[];
   looks: LookbookEntry[];
+  studioVideos: StudioVideo[];
+  studioVideosSetupIssue: string | null;
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
@@ -29,6 +34,14 @@ interface StoreContextValue {
   addLook: (input: NewLookbookEntryInput) => Promise<LookbookEntry>;
   updateLook: (id: string, input: NewLookbookEntryInput) => Promise<LookbookEntry>;
   deleteLook: (id: string) => Promise<void>;
+  addStudioVideo: (input: NewStudioVideoInput) => Promise<StudioVideo>;
+  updateStudioVideo: (
+    id: string,
+    input: NewStudioVideoInput,
+  ) => Promise<StudioVideo>;
+  toggleStudioVideoActive: (id: string) => Promise<void>;
+  reorderStudioVideos: (orderedIds: string[]) => Promise<void>;
+  deleteStudioVideo: (id: string) => Promise<void>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -36,6 +49,12 @@ const StoreContext = createContext<StoreContextValue | null>(null);
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [looks, setLooks] = useState<LookbookEntry[]>([]);
+  const [studioVideos, setStudioVideos] = useState<StudioVideo[]>([
+    DEFAULT_SEED_STUDIO_VIDEO,
+  ]);
+  const [studioVideosSetupIssue, setStudioVideosSetupIssue] = useState<
+    string | null
+  >(null);
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [error, setError] = useState<string | null>(supabaseConfigError);
 
@@ -43,18 +62,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!isSupabaseConfigured) {
       setProducts([]);
       setLooks([]);
+      setStudioVideos([DEFAULT_SEED_STUDIO_VIDEO]);
+      setStudioVideosSetupIssue(null);
       setError(supabaseConfigError);
       setLoading(false);
       return;
     }
 
     try {
-      const [allProducts, allLooks] = await Promise.all([
-        repository.listProducts({ sort: 'newest' }),
-        repository.listLooks(),
-      ]);
+      const [allProducts, allLooks, allStudioVideos, videoSetupIssue] =
+        await Promise.all([
+          repository.listProducts({ sort: 'newest' }),
+          repository.listLooks(),
+          repository
+            .listStudioVideos()
+            .catch(() => [DEFAULT_SEED_STUDIO_VIDEO]),
+          repository.checkStudioVideosSetup
+            ? repository.checkStudioVideosSetup().catch(() => null)
+            : Promise.resolve(null),
+        ]);
       setProducts(allProducts);
       setLooks(allLooks);
+      setStudioVideos(allStudioVideos);
+      setStudioVideosSetupIssue(videoSetupIssue);
       setError(null);
     } catch (err) {
       setError(
@@ -108,10 +138,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     await repository.deleteLook(id);
   }, []);
 
+  const addStudioVideo = useCallback(async (input: NewStudioVideoInput) => {
+    return repository.addStudioVideo(input);
+  }, []);
+
+  const updateStudioVideo = useCallback(
+    async (id: string, input: NewStudioVideoInput) => {
+      return repository.updateStudioVideo(id, input);
+    },
+    [],
+  );
+
+  const toggleStudioVideoActive = useCallback(async (id: string) => {
+    await repository.toggleStudioVideoActive(id);
+  }, []);
+
+  const reorderStudioVideos = useCallback(async (orderedIds: string[]) => {
+    await repository.reorderStudioVideos(orderedIds);
+  }, []);
+
+  const deleteStudioVideo = useCallback(async (id: string) => {
+    await repository.deleteStudioVideo(id);
+  }, []);
+
   const value = useMemo<StoreContextValue>(
     () => ({
       products,
       looks,
+      studioVideos,
+      studioVideosSetupIssue,
       loading,
       error,
       refresh,
@@ -122,10 +177,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       addLook,
       updateLook,
       deleteLook,
+      addStudioVideo,
+      updateStudioVideo,
+      toggleStudioVideoActive,
+      reorderStudioVideos,
+      deleteStudioVideo,
     }),
     [
       products,
       looks,
+      studioVideos,
+      studioVideosSetupIssue,
       loading,
       error,
       refresh,
@@ -136,6 +198,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       addLook,
       updateLook,
       deleteLook,
+      addStudioVideo,
+      updateStudioVideo,
+      toggleStudioVideoActive,
+      reorderStudioVideos,
+      deleteStudioVideo,
     ],
   );
 

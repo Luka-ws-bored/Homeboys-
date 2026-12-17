@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   ANNOUNCEMENT_COPY,
   FREE_DELIVERY_THRESHOLD_KOBO,
+  SEED_STUDIO_VIDEO_URL,
 } from '../lib/constants';
 import { uploadMediaFile } from '../lib/imageUpload';
 import { requireSupabase, supabase } from '../lib/supabase';
@@ -11,12 +12,14 @@ import type {
   LookbookEntry,
   NewLookbookEntryInput,
   NewProductInput,
+  NewStudioVideoInput,
   Pin,
   Product,
   ProductCategory,
   ProductFilters,
   ProductStatus,
   SiteSettings,
+  StudioVideo,
 } from '../types';
 import type { StoreRepository } from './repository';
 
@@ -57,6 +60,26 @@ interface SupabaseLookTagRow {
   y_percent: number | string | null;
   created_at: string | null;
 }
+
+interface SupabaseStudioVideoRow {
+  id: string;
+  title: string;
+  caption: string | null;
+  video_url: string | null;
+  sort_order: number | null;
+  is_active: boolean | null;
+  created_at: string | null;
+}
+
+export const DEFAULT_SEED_STUDIO_VIDEO: StudioVideo = {
+  id: 'seed-studio-reel-1',
+  title: 'Lagos Studio Reel 01',
+  caption: 'One-of-one archive in motion.',
+  videoUrl: SEED_STUDIO_VIDEO_URL,
+  sortOrder: 1,
+  isActive: true,
+  isSeedFallback: true,
+};
 
 const SAMPLE_SITE_SETTINGS: SiteSettings = {
   announcementText: ANNOUNCEMENT_COPY,
@@ -116,6 +139,75 @@ function sanitizeImageUrl(url?: string | null): string {
     return trimmed;
   }
   return '';
+}
+
+function isMissingStudioVideosTableError(error: {
+  code?: string;
+  message?: string;
+}): boolean {
+  const code = (error.code ?? '').toUpperCase();
+  const msg = (error.message ?? '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    msg.includes('could not find the table') ||
+    (msg.includes('studio_videos') && msg.includes('does not exist'))
+  );
+}
+
+function formatStudioVideoDbError(
+  error: { code?: string; message?: string } | null | undefined,
+  action: string,
+): string {
+  const rawMessage = error?.message?.trim() || 'Unknown Supabase error.';
+  const code = (error?.code ?? '').toUpperCase();
+  const lower = rawMessage.toLowerCase();
+
+  if (error && isMissingStudioVideosTableError(error)) {
+    return (
+      'Supabase table "public.studio_videos" is missing. Run ' +
+      'supabase/migrations/20261216000000_studio_videos.sql in the Supabase SQL Editor (Project: mehqynzxxuwtdfviybgs), then reload /admin.'
+    );
+  }
+
+  if (
+    code === '42501' ||
+    lower.includes('row-level security') ||
+    lower.includes('permission denied')
+  ) {
+    return (
+      `Database RLS blocked ${action} on "public.studio_videos". Confirm you are signed in to /admin and run the RLS policies in ` +
+      `supabase/migrations/20261216000000_studio_videos.sql. (${rawMessage})`
+    );
+  }
+
+  if (lower.includes('jwt') || lower.includes('not authenticated')) {
+    return `Admin session expired while attempting to ${action}. Sign out and sign back in to /admin. (${rawMessage})`;
+  }
+
+  return `Could not ${action}: ${rawMessage}`;
+}
+
+async function assertStudioVideosReady(client: SupabaseClient): Promise<void> {
+  const { error } = await client.from('studio_videos').select('id').limit(1);
+  if (error) {
+    throw new Error(formatStudioVideoDbError(error, 'access studio videos'));
+  }
+}
+
+function mapStudioVideoRow(row: SupabaseStudioVideoRow): StudioVideo {
+  return {
+    id: row.id,
+    title: row.title,
+    caption: cleanOptionalText(row.caption),
+    videoUrl: sanitizeImageUrl(row.video_url),
+    sortOrder:
+      typeof row.sort_order === 'number' && Number.isFinite(row.sort_order)
+        ? row.sort_order
+        : 1,
+    isActive: row.is_active !== false,
+    createdAt: row.created_at ?? undefined,
+  };
 }
 
 function normalizeConditionValue(raw: string): Condition {
@@ -298,6 +390,8 @@ function filterAndSortProducts(
 
   if (filters?.availability === 'available') {
     items = items.filter((item) => item.status === 'Available');
+  } else if (filters?.availability === 'sold') {
+    items = items.filter((item) => item.status === 'Sold' || item.isSold);
   }
 
   if (filters?.onlyNew) {
@@ -882,6 +976,240 @@ export const supabaseRepository: StoreRepository = {
       .eq('id', id);
     if (lookDeleteErr) {
       throw new Error(`Could not delete look: ${lookDeleteErr.message}`);
+    }
+
+    notifyListeners();
+  },
+
+  async listStudioVideos(): Promise<StudioVideo[]> {
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('studio_videos')
+      .select('id, title, caption, video_url, sort_order, is_active, created_at')
+      .order('sort_order', { ascending: true, nullsFirst: false })
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      if (isMissingStudioVideosTableError(error)) {
+        return [DEFAULT_SEED_STUDIO_VIDEO];
+      }
+      throw new Error(`Failed to load studio videos: ${error.message}`);
+    }
+
+    const mapped = ((data ?? []) as SupabaseStudioVideoRow[])
+      .map(mapStudioVideoRow)
+      .filter((video) => Boolean(video.videoUrl));
+
+    if (mapped.length === 0) {
+      return [DEFAULT_SEED_STUDIO_VIDEO];
+    }
+
+    return mapped;
+  },
+
+  async checkStudioVideosSetup(): Promise<string | null> {
+    if (!supabase) return null;
+    const { error } = await supabase.from('studio_videos').select('id').limit(1);
+    if (!error) return null;
+    return formatStudioVideoDbError(error, 'load studio videos');
+  },
+
+  async addStudioVideo(input: NewStudioVideoInput): Promise<StudioVideo> {
+    const client = await requireAuthenticatedAdmin();
+    await assertStudioVideosReady(client);
+
+    const finalVideoUrl = input.videoFile
+      ? await uploadMediaFile(input.videoFile, 'videos')
+      : sanitizeImageUrl(input.videoUrl);
+
+    if (!finalVideoUrl) {
+      throw new Error('Upload a valid studio video before saving.');
+    }
+
+    let nextSortOrder =
+      typeof input.sortOrder === 'number' && Number.isFinite(input.sortOrder)
+        ? Math.max(1, Math.round(input.sortOrder))
+        : 0;
+
+    if (!nextSortOrder) {
+      const { data: maxOrderRows, error: orderErr } = await client
+        .from('studio_videos')
+        .select('sort_order')
+        .order('sort_order', { ascending: false, nullsFirst: false })
+        .limit(1);
+
+      if (orderErr) {
+        throw new Error(
+          formatStudioVideoDbError(orderErr, 'determine studio video order'),
+        );
+      }
+
+      const maxOrder = Number(
+        (maxOrderRows?.[0] as { sort_order?: number | null } | undefined)
+          ?.sort_order ?? 0,
+      );
+      nextSortOrder = Number.isFinite(maxOrder) ? maxOrder + 1 : 1;
+    }
+
+    const { data: createdVideo, error: insertErr } = await client
+      .from('studio_videos')
+      .insert({
+        title: input.title.trim(),
+        caption: cleanOptionalText(input.caption) ?? null,
+        video_url: finalVideoUrl,
+        sort_order: nextSortOrder,
+        is_active: input.isActive ?? true,
+      })
+      .select('id, title, caption, video_url, sort_order, is_active, created_at')
+      .single();
+
+    if (insertErr || !createdVideo) {
+      throw new Error(
+        formatStudioVideoDbError(insertErr, 'save studio video'),
+      );
+    }
+
+    notifyListeners();
+    return mapStudioVideoRow(createdVideo as SupabaseStudioVideoRow);
+  },
+
+  async updateStudioVideo(
+    id: string,
+    input: NewStudioVideoInput,
+  ): Promise<StudioVideo> {
+    if (id === DEFAULT_SEED_STUDIO_VIDEO.id) {
+      return this.addStudioVideo(input);
+    }
+
+    const client = await requireAuthenticatedAdmin();
+    await assertStudioVideosReady(client);
+
+    const finalVideoUrl = input.videoFile
+      ? await uploadMediaFile(input.videoFile, 'videos')
+      : sanitizeImageUrl(input.videoUrl);
+
+    if (!finalVideoUrl) {
+      throw new Error('Provide or upload a valid studio video.');
+    }
+
+    const updatePayload: Record<string, unknown> = {
+      title: input.title.trim(),
+      caption: cleanOptionalText(input.caption) ?? null,
+      video_url: finalVideoUrl,
+      is_active: input.isActive ?? true,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (
+      typeof input.sortOrder === 'number' &&
+      Number.isFinite(input.sortOrder) &&
+      input.sortOrder > 0
+    ) {
+      updatePayload.sort_order = Math.round(input.sortOrder);
+    }
+
+    const { data: updatedVideo, error: updateErr } = await client
+      .from('studio_videos')
+      .update(updatePayload)
+      .eq('id', id)
+      .select('id, title, caption, video_url, sort_order, is_active, created_at')
+      .single();
+
+    if (updateErr || !updatedVideo) {
+      throw new Error(
+        formatStudioVideoDbError(updateErr, 'update studio video'),
+      );
+    }
+
+    notifyListeners();
+    return mapStudioVideoRow(updatedVideo as SupabaseStudioVideoRow);
+  },
+
+  async toggleStudioVideoActive(id: string): Promise<void> {
+    if (id === DEFAULT_SEED_STUDIO_VIDEO.id) {
+      await this.addStudioVideo({
+        title: DEFAULT_SEED_STUDIO_VIDEO.title,
+        caption: DEFAULT_SEED_STUDIO_VIDEO.caption,
+        videoUrl: DEFAULT_SEED_STUDIO_VIDEO.videoUrl,
+        sortOrder: DEFAULT_SEED_STUDIO_VIDEO.sortOrder,
+        isActive: !DEFAULT_SEED_STUDIO_VIDEO.isActive,
+      });
+      return;
+    }
+
+    const client = await requireAuthenticatedAdmin();
+
+    const { data: current, error: fetchErr } = await client
+      .from('studio_videos')
+      .select('is_active')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (fetchErr || !current) {
+      throw new Error(
+        formatStudioVideoDbError(fetchErr, 'load studio video status'),
+      );
+    }
+
+    const nextActive = !(current as { is_active: boolean | null }).is_active;
+
+    const { error: updateErr } = await client
+      .from('studio_videos')
+      .update({
+        is_active: nextActive,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id);
+
+    if (updateErr) {
+      throw new Error(
+        formatStudioVideoDbError(updateErr, 'update studio video visibility'),
+      );
+    }
+
+    notifyListeners();
+  },
+
+  async reorderStudioVideos(orderedIds: string[]): Promise<void> {
+    const cleanIds = orderedIds.filter(
+      (id) => id !== DEFAULT_SEED_STUDIO_VIDEO.id,
+    );
+    if (cleanIds.length === 0) return;
+
+    const client = await requireAuthenticatedAdmin();
+    const nowIso = new Date().toISOString();
+
+    for (let index = 0; index < cleanIds.length; index += 1) {
+      const id = cleanIds[index];
+      const { error } = await client
+        .from('studio_videos')
+        .update({ sort_order: index + 1, updated_at: nowIso })
+        .eq('id', id);
+      if (error) {
+        throw new Error(
+          formatStudioVideoDbError(error, 'reorder studio videos'),
+        );
+      }
+    }
+
+    notifyListeners();
+  },
+
+  async deleteStudioVideo(id: string): Promise<void> {
+    if (id === DEFAULT_SEED_STUDIO_VIDEO.id) {
+      return;
+    }
+
+    const client = await requireAuthenticatedAdmin();
+
+    const { error: deleteErr } = await client
+      .from('studio_videos')
+      .delete()
+      .eq('id', id);
+    if (deleteErr) {
+      throw new Error(
+        formatStudioVideoDbError(deleteErr, 'delete studio video'),
+      );
     }
 
     notifyListeners();

@@ -15,6 +15,14 @@ const CATEGORY_OPTIONS = [
 const CONDITION_OPTIONS: Condition[] = ['Mint', 'Gently Worn', 'Distressed'];
 const SIZE_OPTIONS = ['S', 'M', 'L', 'XL', 'One Size'] as const;
 
+type AvailabilityFilter = 'all' | 'available' | 'sold';
+
+const AVAILABILITY_OPTIONS: Array<{ label: string; value: AvailabilityFilter }> = [
+  { label: 'All', value: 'all' },
+  { label: 'Available', value: 'available' },
+  { label: 'Sold archive', value: 'sold' },
+];
+
 type FilterGroupKey = 'category' | 'condition' | 'size' | 'availability';
 
 interface CategoryMeta {
@@ -42,6 +50,14 @@ function normalizeConditionParam(raw: string | null): Condition | '' {
   if (normalized === 'gently worn') return 'Gently Worn';
   if (normalized === 'distressed') return 'Distressed';
   return '';
+}
+
+function normalizeAvailabilityParam(raw: string | null): AvailabilityFilter {
+  if (!raw) return 'all';
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'available') return 'available';
+  if (normalized === 'sold') return 'sold';
+  return 'all';
 }
 
 function getCollectionMeta(
@@ -95,6 +111,9 @@ export function CollectionPage() {
   const searchQuery = searchParams.get('q') ?? '';
   const urlCategory = searchParams.get('category') ?? '';
   const urlCondition = normalizeConditionParam(searchParams.get('condition'));
+  const urlAvailability = normalizeAvailabilityParam(
+    searchParams.get('availability'),
+  );
 
   const routeGender: Gender | undefined =
     routeCategory === 'woman' || routeCategory === 'man'
@@ -119,7 +138,8 @@ export function CollectionPage() {
     urlCondition,
   );
   const [selectedSize, setSelectedSize] = useState<string>('');
-  const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [availabilityFilter, setAvailabilityFilter] =
+    useState<AvailabilityFilter>(urlAvailability);
   const [sort, setSort] = useState<SortOption>('newest');
 
   const [products, setProducts] = useState<Product[]>([]);
@@ -136,13 +156,20 @@ export function CollectionPage() {
   useEffect(() => {
     setSelectedCategory(urlCategory);
     setSelectedCondition(urlCondition);
+    setAvailabilityFilter(urlAvailability);
     setExpandedGroups({
       category: !fixedCategory,
       condition: Boolean(fixedCategory),
       size: false,
       availability: false,
     });
-  }, [routeCategory, fixedCategory, urlCategory, urlCondition]);
+  }, [
+    routeCategory,
+    fixedCategory,
+    urlCategory,
+    urlCondition,
+    urlAvailability,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -155,7 +182,7 @@ export function CollectionPage() {
         category: fixedCategory || selectedCategory || undefined,
         condition: selectedCondition || undefined,
         size: selectedSize || undefined,
-        availability: onlyAvailable ? 'available' : 'all',
+        availability: availabilityFilter,
         onlyNew,
         search: searchQuery || undefined,
         sort,
@@ -186,7 +213,7 @@ export function CollectionPage() {
     selectedCategory,
     selectedCondition,
     selectedSize,
-    onlyAvailable,
+    availabilityFilter,
     onlyNew,
     searchQuery,
     sort,
@@ -216,6 +243,17 @@ export function CollectionPage() {
       const next = new URLSearchParams(searchParams);
       if (nextValue) next.set('condition', nextValue);
       else next.delete('condition');
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
+
+  const updateAvailabilityFilter = useCallback(
+    (nextValue: AvailabilityFilter) => {
+      setAvailabilityFilter(nextValue);
+      const next = new URLSearchParams(searchParams);
+      if (nextValue !== 'all') next.set('availability', nextValue);
+      else next.delete('availability');
       setSearchParams(next, { replace: true });
     },
     [searchParams, setSearchParams],
@@ -267,11 +305,14 @@ export function CollectionPage() {
         onRemove: () => setSelectedSize(''),
       });
     }
-    if (onlyAvailable) {
+    if (availabilityFilter !== 'all') {
       chips.push({
-        key: 'available',
-        label: 'Available only',
-        onRemove: () => setOnlyAvailable(false),
+        key: 'availability',
+        label:
+          availabilityFilter === 'available'
+            ? 'Available only'
+            : 'Sold archive',
+        onRemove: () => updateAvailabilityFilter('all'),
       });
     }
 
@@ -282,19 +323,26 @@ export function CollectionPage() {
     selectedCategory,
     selectedCondition,
     selectedSize,
-    onlyAvailable,
+    availabilityFilter,
     searchParams,
     setSearchParams,
     updateCategoryFilter,
     updateConditionFilter,
+    updateAvailabilityFilter,
   ]);
 
   const clearAllFilters = () => {
     setSelectedCategory('');
     setSelectedCondition('');
     setSelectedSize('');
-    setOnlyAvailable(false);
-    if (onlyNew || searchQuery || urlCategory || urlCondition) {
+    setAvailabilityFilter('all');
+    if (
+      onlyNew ||
+      searchQuery ||
+      urlCategory ||
+      urlCondition ||
+      urlAvailability !== 'all'
+    ) {
       setSearchParams({});
     }
   };
@@ -304,10 +352,10 @@ export function CollectionPage() {
     !selectedCategory &&
     !selectedCondition &&
     !selectedSize &&
-    !onlyAvailable &&
+    availabilityFilter === 'all' &&
     !searchQuery;
 
-  const filterTransitionKey = `${routeCategory ?? 'all'}|${selectedCategory}|${selectedCondition}|${selectedSize}|${onlyAvailable}|${onlyNew}|${searchQuery}|${sort}`;
+  const filterTransitionKey = `${routeCategory ?? 'all'}|${selectedCategory}|${selectedCondition}|${selectedSize}|${availabilityFilter}|${onlyNew}|${searchQuery}|${sort}`;
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-12">
@@ -321,42 +369,73 @@ export function CollectionPage() {
         </p>
       </header>
 
-      {/* Quick condition filter bar */}
-      <div
-        role="group"
-        aria-label="Filter by condition"
-        className="flex flex-wrap items-center gap-2 pb-4"
-      >
-        <button
-          type="button"
-          onClick={() => updateConditionFilter('')}
-          aria-pressed={selectedCondition === ''}
-          className={`min-h-11 border px-4 py-2 text-xs transition-opacity duration-150 cursor-pointer ${
-            selectedCondition === ''
-              ? 'border-ink bg-ink text-surface'
-              : 'border-line bg-surface text-ink hover:opacity-75'
-          }`}
+      {/* Quick condition + availability filter bar */}
+      <div className="flex flex-col gap-3 pb-4 lg:flex-row lg:items-center lg:justify-between">
+        <div
+          role="group"
+          aria-label="Filter by condition"
+          className="flex flex-wrap items-center gap-2"
         >
-          All
-        </button>
-        {CONDITION_OPTIONS.map((cond) => {
-          const active = selectedCondition === cond;
-          return (
-            <button
-              key={cond}
-              type="button"
-              onClick={() => updateConditionFilter(active ? '' : cond)}
-              aria-pressed={active}
-              className={`min-h-11 border px-4 py-2 text-xs transition-opacity duration-150 cursor-pointer ${
-                active
-                  ? 'border-ink bg-ink text-surface'
-                  : 'border-line bg-surface text-ink hover:opacity-75'
-              }`}
-            >
-              {cond}
-            </button>
-          );
-        })}
+          <button
+            type="button"
+            onClick={() => updateConditionFilter('')}
+            aria-pressed={selectedCondition === ''}
+            className={`min-h-11 border px-4 py-2 text-xs transition-opacity duration-150 whitespace-nowrap cursor-pointer ${
+              selectedCondition === ''
+                ? 'border-ink bg-ink text-surface'
+                : 'border-line bg-surface text-ink hover:opacity-75'
+            }`}
+          >
+            All
+          </button>
+          {CONDITION_OPTIONS.map((cond) => {
+            const active = selectedCondition === cond;
+            return (
+              <button
+                key={cond}
+                type="button"
+                onClick={() => updateConditionFilter(active ? '' : cond)}
+                aria-pressed={active}
+                className={`min-h-11 border px-4 py-2 text-xs transition-opacity duration-150 whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'border-ink bg-ink text-surface'
+                    : 'border-line bg-surface text-ink hover:opacity-75'
+                }`}
+              >
+                {cond}
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          role="group"
+          aria-label="Filter by availability"
+          className="inline-flex w-fit max-w-full border border-line divide-x divide-line bg-surface"
+        >
+          {AVAILABILITY_OPTIONS.map((opt) => {
+            const active = availabilityFilter === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() =>
+                  updateAvailabilityFilter(
+                    active && opt.value !== 'all' ? 'all' : opt.value,
+                  )
+                }
+                aria-pressed={active}
+                className={`min-h-11 px-3.5 py-2 text-xs transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-ink text-surface'
+                    : 'bg-surface text-ink hover:bg-surface-alt'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Controls row: Refine + piece count + sort select */}
@@ -556,17 +635,28 @@ export function CollectionPage() {
               </button>
               {expandedGroups.availability && (
                 <div className="pb-4 pt-1 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setOnlyAvailable((prev) => !prev)}
-                    className={`min-h-11 border px-4 py-2 text-xs transition-opacity duration-150 cursor-pointer ${
-                      onlyAvailable
-                        ? 'border-ink bg-ink text-surface'
-                        : 'border-line bg-surface text-ink hover:opacity-75'
-                    }`}
-                  >
-                    Available only
-                  </button>
+                  {AVAILABILITY_OPTIONS.map((opt) => {
+                    const active = availabilityFilter === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() =>
+                          updateAvailabilityFilter(
+                            active && opt.value !== 'all' ? 'all' : opt.value,
+                          )
+                        }
+                        aria-pressed={active}
+                        className={`min-h-11 border px-4 py-2 text-xs transition-opacity duration-150 cursor-pointer ${
+                          active
+                            ? 'border-ink bg-ink text-surface'
+                            : 'border-line bg-surface text-ink hover:opacity-75'
+                        }`}
+                      >
+                        {opt.value === 'available' ? 'Available only' : opt.label}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
