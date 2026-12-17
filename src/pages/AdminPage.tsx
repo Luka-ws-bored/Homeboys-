@@ -23,7 +23,7 @@ import {
 } from '../lib/csvExport';
 import { readImageFileAsDataUrl, validateVideoFile } from '../lib/imageUpload';
 import { formatNaira } from '../lib/money';
-import { isSupabaseConfigured, supabaseConfigError } from '../lib/supabase';
+import { supabaseConfigError } from '../lib/supabase';
 import type {
   Audience,
   Condition,
@@ -68,9 +68,9 @@ export function AdminPage() {
     deleteStudioVideo,
   } = useStore();
 
-  // Supabase Auth session state
+  // Supabase Auth + co-founder admin session state
   const [session, setSession] = useState<AdminSession | null>(null);
-  const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
+  const [authLoading, setAuthLoading] = useState(true);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
@@ -159,11 +159,6 @@ export function AdminPage() {
   }, []);
 
   useEffect(() => {
-    if (!isSupabaseConfigured) {
-      setAuthLoading(false);
-      return;
-    }
-
     let active = true;
     getAdminSession()
       .then((currentSession) => {
@@ -253,16 +248,17 @@ export function AdminPage() {
             Studio Admin Sign In
           </h1>
           <p className="mt-3 text-xs leading-[1.5] text-muted">
-            Sign in with your studio Supabase account to manage garments,
-            uploads, and lookbook tags.
+            Sign in with your studio Supabase email account or co-founder{' '}
+            <span className="text-ink">admin</span> credentials to manage
+            garments, uploads, and lookbook tags.
           </p>
 
           {supabaseConfigError && (
             <p
-              role="alert"
+              role="status"
               className="mt-5 border border-line bg-surface-alt px-3.5 py-3 text-xs leading-[1.5] text-ink"
             >
-              {supabaseConfigError}
+              {supabaseConfigError} Co-founder <span className="font-medium">admin</span> login remains available for previewing Studio Admin.
             </p>
           )}
 
@@ -272,16 +268,16 @@ export function AdminPage() {
                 htmlFor="admin-login-email"
                 className="block text-xs font-medium text-ink"
               >
-                Studio email
+                Studio email or username
               </label>
               <input
                 id="admin-login-email"
-                type="email"
-                autoComplete="email"
-                disabled={!isSupabaseConfigured || loginPending}
+                type="text"
+                autoComplete="username"
+                disabled={loginPending}
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
-                placeholder="studio@homeboys.ng"
+                placeholder="studio@homeboys.ng or admin"
                 className="mt-2 min-h-11 w-full border border-line bg-surface px-3.5 py-2 text-sm text-ink focus:border-ink focus:outline-none disabled:opacity-50"
               />
             </div>
@@ -297,7 +293,7 @@ export function AdminPage() {
                 id="admin-login-password"
                 type="password"
                 autoComplete="current-password"
-                disabled={!isSupabaseConfigured || loginPending}
+                disabled={loginPending}
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
                 placeholder="Enter your password"
@@ -316,7 +312,7 @@ export function AdminPage() {
 
             <button
               type="submit"
-              disabled={!isSupabaseConfigured || loginPending}
+              disabled={loginPending}
               className="inline-flex min-h-12 w-full items-center justify-center bg-ink px-6 py-3 text-sm font-medium text-surface transition-opacity duration-150 hover:opacity-85 disabled:opacity-50 cursor-pointer"
             >
               {loginPending ? 'Signing in...' : 'Sign in'}
@@ -856,8 +852,9 @@ export function AdminPage() {
             Studio Admin
           </h1>
           <p className="mt-3 text-sm font-normal leading-[1.5] text-muted text-left">
-            Signed in as {session.email}. Changes upload to storage and update
-            the live storefront immediately.
+            {session.isLocalCofounder
+              ? 'Signed in with co-founder admin credentials. Note: live Supabase database and storage writes require an authenticated Supabase studio email session.'
+              : `Signed in as ${session.email}. Changes upload to storage and update the live storefront immediately.`}
           </p>
         </div>
 

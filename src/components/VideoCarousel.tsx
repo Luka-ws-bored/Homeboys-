@@ -669,18 +669,20 @@ export function VideoCarousel({ videos }: VideoCarouselProps) {
                 onClick={() => setIsMuted((prev) => !prev)}
                 aria-pressed={!isMuted}
                 aria-label={isMuted ? 'Unmute studio video' : 'Mute studio video'}
-                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border border-line bg-surface px-3 py-2 text-xs text-ink transition-colors duration-150 hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center border border-line bg-surface text-ink transition-colors duration-150 hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink cursor-pointer"
               >
                 {isMuted ? (
-                  <>
-                    <VolumeX className="h-3.5 w-3.5 text-muted" strokeWidth={1.5} aria-hidden="true" />
-                    <span>Muted</span>
-                  </>
+                  <VolumeX
+                    className="h-3.5 w-3.5 text-muted"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <>
-                    <Volume2 className="h-3.5 w-3.5 text-ink" strokeWidth={1.5} aria-hidden="true" />
-                    <span>Sound on</span>
-                  </>
+                  <Volume2
+                    className="h-3.5 w-3.5 text-ink"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
                 )}
               </button>
             </div>

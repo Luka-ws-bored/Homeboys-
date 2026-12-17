@@ -1,10 +1,13 @@
 import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type TouchEvent,
+  type TransitionEvent,
 } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNaira } from '../lib/money';
@@ -17,14 +20,49 @@ interface LookbookCarouselProps {
   productsById: Record<string, Product>;
 }
 
+interface LookTrackSlide {
+  slideKey: string;
+  look: Look;
+  logicalIndex: number;
+  isClone: boolean;
+}
+
+const LOOK_TRANSITION_MS = 280;
+
 export function LookbookCarousel({
   looks,
   productsById,
 }: LookbookCarouselProps) {
-  const [activeIndex, setActiveIndex] = useState(0);
+  const total = looks.length;
+  const hasMultiple = total > 1;
+
+  const [trackIndex, setTrackIndex] = useState(hasMultiple ? 1 : 0);
+  const [instantJump, setInstantJump] = useState(false);
+  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
   const [activePinKey, setActivePinKey] = useState<string | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() =>
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
+
+  const touchStartRef = useRef<{
+    x: number;
+    y: number;
+    lockedAxis: 'x' | 'y' | null;
+  } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const wrapTimeoutRef = useRef<number | null>(null);
+  const rafRestoreRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = () => setPrefersReducedMotion(mediaQuery.matches);
+    handleChange();
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
 
   useEffect(() => {
     looks.forEach((look) => {
@@ -33,12 +71,80 @@ export function LookbookCarousel({
     });
   }, [looks]);
 
+  const trackSlides = useMemo<LookTrackSlide[]>(() => {
+    if (total === 0) return [];
+    if (total === 1) {
+      return [
+        {
+          slideKey: `real-${looks[0].id}`,
+          look: looks[0],
+          logicalIndex: 0,
+          isClone: false,
+        },
+      ];
+    }
+
+    const firstLook = looks[0];
+    const lastLook = looks[total - 1];
+
+    return [
+      {
+        slideKey: `clone-prev-${lastLook.id}`,
+        look: lastLook,
+        logicalIndex: total - 1,
+        isClone: true,
+      },
+      ...looks.map((look, idx) => ({
+        slideKey: `real-${look.id}`,
+        look,
+        logicalIndex: idx,
+        isClone: false,
+      })),
+      {
+        slideKey: `clone-next-${firstLook.id}`,
+        look: firstLook,
+        logicalIndex: 0,
+        isClone: true,
+      },
+    ];
+  }, [looks, total]);
+
+  const maxTrackIndex = Math.max(0, trackSlides.length - 1);
+  const safeTrackIndex =
+    trackSlides.length > 0
+      ? Math.max(0, Math.min(trackIndex, maxTrackIndex))
+      : 0;
+  const activeSlide = trackSlides[safeTrackIndex] ?? null;
+  const safeIndex = activeSlide?.logicalIndex ?? 0;
+  const activeLook = activeSlide?.look ?? null;
+  const activeSlideKey = activeSlide?.slideKey ?? null;
+
   useEffect(() => {
     setActivePinKey(null);
-    setActiveIndex((prev) =>
-      looks.length === 0 ? 0 : Math.min(prev, looks.length - 1),
-    );
-  }, [looks.length]);
+    setInstantJump(true);
+    setTrackIndex(total > 1 ? 1 : 0);
+    let innerId = 0;
+    const outerId = window.requestAnimationFrame(() => {
+      innerId = window.requestAnimationFrame(() => {
+        setInstantJump(false);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(outerId);
+      if (innerId) window.cancelAnimationFrame(innerId);
+    };
+  }, [total]);
+
+  useEffect(() => {
+    return () => {
+      if (wrapTimeoutRef.current !== null) {
+        window.clearTimeout(wrapTimeoutRef.current);
+      }
+      if (rafRestoreRef.current !== null) {
+        window.cancelAnimationFrame(rafRestoreRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!activePinKey) return;
@@ -56,14 +162,122 @@ export function LookbookCarousel({
     };
   }, [activePinKey]);
 
-  if (looks.length === 0) return null;
+  const clearScheduledWrap = useCallback(() => {
+    if (wrapTimeoutRef.current !== null) {
+      window.clearTimeout(wrapTimeoutRef.current);
+      wrapTimeoutRef.current = null;
+    }
+    if (rafRestoreRef.current !== null) {
+      window.cancelAnimationFrame(rafRestoreRef.current);
+      rafRestoreRef.current = null;
+    }
+  }, []);
 
-  const total = looks.length;
-  const safeIndex = activeIndex < total ? activeIndex : 0;
+  const settleCloneBoundary = useCallback(() => {
+    if (!hasMultiple) return;
+    if (safeTrackIndex !== 0 && safeTrackIndex !== total + 1) return;
+
+    clearScheduledWrap();
+    const targetTrackIndex = safeTrackIndex === 0 ? total : 1;
+
+    setInstantJump(true);
+    setTrackIndex(targetTrackIndex);
+
+    rafRestoreRef.current = window.requestAnimationFrame(() => {
+      rafRestoreRef.current = window.requestAnimationFrame(() => {
+        setInstantJump(false);
+      });
+    });
+  }, [clearScheduledWrap, hasMultiple, safeTrackIndex, total]);
+
+  useEffect(() => {
+    if (!hasMultiple) return;
+    if (safeTrackIndex !== 0 && safeTrackIndex !== total + 1) return;
+
+    const delayMs = prefersReducedMotion ? 20 : LOOK_TRANSITION_MS + 40;
+    wrapTimeoutRef.current = window.setTimeout(() => {
+      settleCloneBoundary();
+    }, delayMs);
+
+    return () => {
+      if (wrapTimeoutRef.current !== null) {
+        window.clearTimeout(wrapTimeoutRef.current);
+        wrapTimeoutRef.current = null;
+      }
+    };
+  }, [hasMultiple, prefersReducedMotion, safeTrackIndex, settleCloneBoundary, total]);
+
+  const goPrev = useCallback(() => {
+    setActivePinKey(null);
+    if (!hasMultiple) return;
+    clearScheduledWrap();
+
+    if (prefersReducedMotion) {
+      setInstantJump(true);
+      const prevLogical = (safeIndex - 1 + total) % total;
+      setTrackIndex(prevLogical + 1);
+      rafRestoreRef.current = window.requestAnimationFrame(() => {
+        rafRestoreRef.current = window.requestAnimationFrame(() => {
+          setInstantJump(false);
+        });
+      });
+      return;
+    }
+
+    if (safeTrackIndex <= 0) {
+      setInstantJump(true);
+      setTrackIndex(total);
+      rafRestoreRef.current = window.requestAnimationFrame(() => {
+        rafRestoreRef.current = window.requestAnimationFrame(() => {
+          setInstantJump(false);
+          setTrackIndex(total - 1);
+        });
+      });
+      return;
+    }
+
+    setInstantJump(false);
+    setTrackIndex((prev) => Math.max(0, prev - 1));
+  }, [clearScheduledWrap, hasMultiple, prefersReducedMotion, safeIndex, safeTrackIndex, total]);
+
+  const goNext = useCallback(() => {
+    setActivePinKey(null);
+    if (!hasMultiple) return;
+    clearScheduledWrap();
+
+    if (prefersReducedMotion) {
+      setInstantJump(true);
+      const nextLogical = (safeIndex + 1) % total;
+      setTrackIndex(nextLogical + 1);
+      rafRestoreRef.current = window.requestAnimationFrame(() => {
+        rafRestoreRef.current = window.requestAnimationFrame(() => {
+          setInstantJump(false);
+        });
+      });
+      return;
+    }
+
+    if (safeTrackIndex >= total + 1) {
+      setInstantJump(true);
+      setTrackIndex(1);
+      rafRestoreRef.current = window.requestAnimationFrame(() => {
+        rafRestoreRef.current = window.requestAnimationFrame(() => {
+          setInstantJump(false);
+          setTrackIndex(2);
+        });
+      });
+      return;
+    }
+
+    setInstantJump(false);
+    setTrackIndex((prev) => Math.min(total + 1, prev + 1));
+  }, [clearScheduledWrap, hasMultiple, prefersReducedMotion, safeIndex, safeTrackIndex, total]);
+
+  if (total === 0 || !activeLook) return null;
+
   const currentCounter = `${String(safeIndex + 1).padStart(2, '0')} / ${String(
     total,
   ).padStart(2, '0')}`;
-  const activeLook = looks[safeIndex];
   const taggedProducts = activeLook.taggedProductIds
     .map((id) => productsById[id])
     .filter((item): item is Product => Boolean(item));
@@ -88,35 +302,61 @@ export function LookbookCarousel({
   const activePinEntry =
     resolvedPins.find((entry) => entry.pinKey === activePinKey) ?? null;
 
-  const goPrev = () => {
-    setActivePinKey(null);
-    setActiveIndex((prev) => (prev - 1 + total) % total);
-  };
-
-  const goNext = () => {
-    setActivePinKey(null);
-    setActiveIndex((prev) => (prev + 1) % total);
-  };
-
-  const handleTouchStart = (event: TouchEvent) => {
+  const handleTouchStart = (event: TouchEvent<HTMLDivElement>) => {
+    if (!hasMultiple) return;
     const touch = event.touches[0];
     if (!touch) return;
-    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+
+    if (safeTrackIndex === 0 || safeTrackIndex === total + 1) {
+      settleCloneBoundary();
+    }
+
+    touchStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      lockedAxis: null,
+    };
+    setIsDragging(true);
+    setDragOffsetPx(0);
   };
 
-  const handleTouchEnd = (event: TouchEvent) => {
-    if (!touchStartRef.current) return;
-    const touch = event.changedTouches[0];
-    if (!touch) {
-      touchStartRef.current = null;
-      return;
-    }
+  const handleTouchMove = (event: TouchEvent<HTMLDivElement>) => {
+    if (!touchStartRef.current || !hasMultiple) return;
+    const touch = event.touches[0];
+    if (!touch) return;
 
     const deltaX = touch.clientX - touchStartRef.current.x;
     const deltaY = touch.clientY - touchStartRef.current.y;
-    touchStartRef.current = null;
 
-    if (Math.abs(deltaX) > 40 && Math.abs(deltaX) > Math.abs(deltaY)) {
+    if (!touchStartRef.current.lockedAxis) {
+      if (Math.abs(deltaX) > 10 || Math.abs(deltaY) > 10) {
+        touchStartRef.current.lockedAxis =
+          Math.abs(deltaX) > Math.abs(deltaY) ? 'x' : 'y';
+      }
+    }
+
+    if (touchStartRef.current.lockedAxis === 'x') {
+      const width = containerRef.current?.clientWidth || 350;
+      const clamped = Math.max(-width * 0.45, Math.min(width * 0.45, deltaX));
+      setDragOffsetPx(clamped);
+    }
+  };
+
+  const finishTouch = (clientX?: number) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    setIsDragging(false);
+
+    if (!start || !hasMultiple) {
+      setDragOffsetPx(0);
+      return;
+    }
+
+    const deltaX =
+      typeof clientX === 'number' ? clientX - start.x : dragOffsetPx;
+    setDragOffsetPx(0);
+
+    if (start.lockedAxis !== 'y' && Math.abs(deltaX) > 40) {
       if (deltaX > 0) {
         goPrev();
       } else {
@@ -126,12 +366,21 @@ export function LookbookCarousel({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!hasMultiple) return;
     if (event.key === 'ArrowLeft') {
       event.preventDefault();
       goPrev();
     } else if (event.key === 'ArrowRight') {
       event.preventDefault();
       goNext();
+    }
+  };
+
+  const handleTrackTransitionEnd = (event: TransitionEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.propertyName !== 'transform') return;
+    if (hasMultiple && (safeTrackIndex === 0 || safeTrackIndex === total + 1)) {
+      settleCloneBoundary();
     }
   };
 
@@ -153,24 +402,33 @@ export function LookbookCarousel({
               tabIndex={0}
               onKeyDown={handleKeyDown}
               onTouchStart={handleTouchStart}
-              onTouchEnd={handleTouchEnd}
+              onTouchMove={handleTouchMove}
+              onTouchEnd={(event) => finishTouch(event.changedTouches[0]?.clientX)}
+              onTouchCancel={() => finishTouch()}
               aria-roledescription="carousel"
               aria-label="Lookbook slides"
               className="relative w-full touch-pan-y overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
             >
               <div
                 data-carousel-track
+                onTransitionEnd={handleTrackTransitionEnd}
                 style={{
-                  transform: `translate3d(-${safeIndex * 100}%, 0, 0)`,
-                  transitionProperty: 'transform',
-                  transitionDuration: '280ms',
+                  transform: `translate3d(calc(-${safeTrackIndex * 100}% + ${dragOffsetPx}px), 0, 0)`,
+                  transitionProperty:
+                    isDragging || instantJump || prefersReducedMotion
+                      ? 'none'
+                      : 'transform',
+                  transitionDuration:
+                    isDragging || instantJump || prefersReducedMotion
+                      ? '0ms'
+                      : `${LOOK_TRANSITION_MS}ms`,
                   transitionTimingFunction: 'var(--ease-spring)',
                   willChange: 'transform',
                 }}
                 className="flex w-full"
               >
-                {looks.map((look, slideIndex) => {
-                  const isActiveSlide = slideIndex === safeIndex;
+                {trackSlides.map(({ slideKey, look }) => {
+                  const isActiveSlide = slideKey === activeSlideKey;
                   const slidePins = (look.pins ?? [])
                     .map((pin, idx) => {
                       const product = productsById[pin.productId];
@@ -193,7 +451,7 @@ export function LookbookCarousel({
 
                   return (
                     <div
-                      key={look.id}
+                      key={slideKey}
                       aria-hidden={!isActiveSlide}
                       className="relative w-full basis-full shrink-0"
                     >
